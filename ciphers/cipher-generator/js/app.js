@@ -45,8 +45,13 @@
     running_key4: 'Like Quagmire IV (independent keyed alphabets for plaintext and ciphertext), but the indicator is a long, non-repeating running key text instead of a short cycling word.',
     running_key_transposition: 'Two-layer cipher: (straight-alphabet) Running Key encryption first, then the result is transposed (simple periodic, or keyword-based columnar).',
     transposition_running_key: 'Two-layer cipher: a transposition (simple periodic, or keyword-based columnar) first, then the transposed text is encrypted with (straight-alphabet) Running Key.',
+    transcendental_running_key: 'Running Key where the key text is never shared or stored - it\'s "start at digit N of pi (or e)". Two decimal digits at a time (00-99, mod 26) become one keystream letter; since pi/e\'s digits never repeat, there\'s no period at all, and they pass standard randomness tests.',
+    lcg_keystream: 'Running Key whose key stream comes from a linear congruential generator, X[n+1] = aX[n]+c (mod m), reduced mod 26 - a hand-computable numeric recurrence used in countless real PRNGs. Random keys satisfy the Hull-Dobell theorem, so the generator visits all m states before repeating.',
+    lagged_fibonacci_autokey: 'Like Autokey, but the running key comes from two different lagged positions in the plaintext added together (K[i] = P[i-lag1] + P[i-lag2] mod 26) instead of one - the letter-cipher analogue of a lagged Fibonacci generator. Lag pairs offered are consecutive Fibonacci numbers.',
+    rule30_running_key: "Running Key whose key stream comes from Wolfram's \"Rule 30\" cellular automaton (new cell = left XOR (center OR right)) - a genuine real-world random-number source (it was Mathematica's own default RNG for years). A keyword seeds the starting row; the center column's bits, 5 generations per letter, become the keystream.",
     vigenere: 'Polyalphabetic shift cipher: C = P + K (mod 26), key repeats.',
     enigma: 'Simulated Wehrmacht Enigma I: 3 rotors (choice of I-V), ring settings, initial positions, reflector B/C, and an optional plugboard.',
+    typex: 'Simulated British Typex (Mark 22): like Enigma, but 5 rotors (the last 2 are static, only the first 3 step, and each can carry several stepping notches or be inserted reversed), a fully-substituting input plugboard (not just swapped pairs), and a configurable reflector. No genuine Typex wiring has ever been declassified, so rotor/reflector/plugboard wiring is entered directly rather than chosen by name.',
     beaufort: 'Self-reciprocal variant: C = K - P (mod 26); the same operation decrypts.',
     porta: 'Self-reciprocal polyalphabetic cipher using 13 reciprocal alphabets selected by key-letter pairs (AB, CD, ... YZ).',
     playfair: 'Digraph substitution using a keyed 5x5 square (I/J merged); row/column/rectangle rules encrypt letter pairs.',
@@ -131,7 +136,7 @@
       let input;
       if (f.type === 'textarea') {
         input = document.createElement('textarea');
-        input.rows = 2;
+        input.rows = f.rows || 2;
       } else {
         input = document.createElement('input');
         input.type = f.type === 'number' ? 'number' : 'text';

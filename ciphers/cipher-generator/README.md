@@ -12,7 +12,7 @@ is embedded directly into the page via `js/data/*.js`.
 
 ## Features
 
-- **42 cipher types**: simple substitution, homophonic substitution,
+- **51 cipher types**: simple substitution, homophonic substitution,
   **Chaocipher** (plus four Chaocipher-like variants: **Single Wheel**,
   **Symmetric Wheels**, **Adjustable Cut Point**, **Double Splice** - see
   below), **Move-to-Front substitution**, **Move-to-Back substitution**,
@@ -20,9 +20,15 @@ is embedded directly into the page via `js/data/*.js`.
   transposition, rail fence, Myszkowski transposition, ADFGX, ADFGVX, bifid,
   trifid, Quagmire I-IV, **Running Key**, **Running Key ACA**, **Running Key
   I-IV**, **running key + transposition**, **transposition + running key**,
-  **Transposition: Periodic**, **Transposition: Inscription+Rotation**,
-  Vigenère, Enigma, Beaufort, Porta, Playfair, Hill, scytale, **Solitaire
-  (Pontifex)**, **Mirdek**.
+  **Transcendental Running Key**, **Linear Congruential Keystream**,
+  **Lagged Fibonacci Autokey**, **Cellular Automaton Running Key (Rule
+  30)**, **Transposition: Periodic**, **Transposition: Inscription+Rotation**,
+  Vigenère, Enigma, **Typex**, Beaufort, Porta, Playfair, Hill, scytale, **Solitaire
+  (Pontifex)**, **Mirdek**, plus four **Control/Other** ciphers (Beat
+  Cipher, Progressive Step Substitution, Seeded Noise Cipher, Parity-Class
+  Substitution) seeded for a separate classifier-training project (see the
+  `Control / Other` comment block in `js/ciphers.js` for the full
+  rationale) rather than documented here in depth.
   - Move-to-Front / Move-to-Back substitution: a single keyed 26-letter
     alphabet acts as a self-modifying substitution table. To encrypt
     plaintext letter P, find P's current position in that alphabet (0-25) —
@@ -75,6 +81,71 @@ is embedded directly into the page via `js/data/*.js`.
       rule, applied twice per letter instead of once - the same "scramble it
       twice for extra security" instinct behind this tool's own Double
       Columnar Transposition, applied to a different cipher family.
+  - Typex (British WW2 rotor machine): like Enigma, but 5 rotors instead of
+    3 - the two nearest the keyboard/plugboard never step, only the three
+    nearest the reflector do - each rotor can carry several stepping points
+    (real rotor casings reportedly held 5, 7, or 9 notches, vs. Enigma's
+    one) and can be inserted reversed (physically flipped, doubling the
+    usable wirings per physical rotor), the plugboard is a full 26-letter
+    substitution rather than swapped pairs, and the reflector is itself a
+    configurable set of plugboard pairs. No genuine Typex rotor wiring has
+    ever been declassified, so - unlike Enigma's historical rotors I-V -
+    rotor/reflector/plugboard wiring is entered as free-text key material
+    rather than chosen by name.
+  - **Transcendental Running Key**, **Linear Congruential Keystream**,
+    **Lagged Fibonacci Autokey**, and **Cellular Automaton Running Key
+    (Rule 30)** are four unrelated cipher mechanisms grouped here because
+    of what they have in common, not how they work: a classifier that
+    flags ciphertext as "probably Chaocipher" is almost certainly not
+    detecting Chaocipher's specific disk-splicing mechanism (that leaves no
+    trace in ciphertext alone) - it's detecting a *statistical signature*:
+    aperiodic (no repeating period a Kasiski/IC-style scan can find within
+    a practical message length), close to flat letter frequency, and
+    monoalphabetic-per-position (exactly one ciphertext letter per
+    plaintext letter, no fractionation into coordinate pairs or blocks).
+    That's an equivalence class, not a single mechanism, and Chaocipher
+    (with its own four variants above) is only one inhabitant of it. Each
+    of these four was chosen specifically because it lands in the same
+    class by a completely different route: a transcendental constant's
+    digit expansion, a numeric recurrence, a dual-tap autokey, and a
+    cellular automaton. All four are additive stream ciphers at heart
+    (C = P + K mod 26, once each one's own K is produced) - which "no
+    detectable period" and "flat frequency" already implies is the
+    easiest way to land in this class on purpose.
+    - **Transcendental Running Key**: the key is "start at digit N of pi
+      (or e)" - nothing else needs to be shared or stored, since anyone
+      can independently recompute the same digits from the constant's own
+      definition. Two decimal digits at a time (00-99, mod 26) become one
+      keystream letter. Because pi and e are provably irrational, their
+      expansions never repeat - there is no period at all, not just no
+      *short* one - and their digits pass standard statistical randomness
+      tests, which is exactly "flat frequency" for this purpose.
+    - **Linear Congruential Keystream**: a hand-computable numeric
+      recurrence, X[n+1] = (aX[n]+c) mod m - the same "linear congruential
+      generator" family behind countless real pseudorandom number
+      generators - reduced mod 26 for one keystream letter per step. Random
+      keys always satisfy the Hull-Dobell theorem (full period, i.e. every
+      one of the m possible states is visited before any repeat), so no
+      period is detectable for any message well under m letters, even
+      though - like Enigma/Typex's own rotor-cycle length - one technically
+      exists.
+    - **Lagged Fibonacci Autokey**: generalizes this tool's own Autokey
+      (which reuses the plaintext itself, shifted by the primer length, as
+      the running key) to two taps combined by addition, K[i] =
+      P[i-lag1] + P[i-lag2] (mod 26) - the letter-cipher analogue of a
+      lagged Fibonacci generator, a real family of PRNGs built the same
+      way. The lag pairs offered are literally consecutive Fibonacci
+      numbers, so "Fibonacci" describes both which positions feed the
+      recurrence and the fact that it's a two-term additive recurrence at
+      all.
+    - **Cellular Automaton Running Key (Rule 30)**: Wolfram's "Rule 30"
+      elementary cellular automaton (each cell's next state is left XOR
+      (center OR right)) is a genuine real-world example of a simple
+      deterministic rule producing output that passes standard randomness
+      tests - a version of it was Mathematica's own default random-number
+      generator for years, taking the center column's bit each generation.
+      A keyword seeds the starting row; every 5 generations' worth of
+      center-column bits become one keystream letter.
   - Solitaire, a.k.a. Pontifex (Bruce Schneier, from *Cryptonomicon*): a
     54-card deck (52 cards + 2 distinguishable jokers) generates a keystream
     by moving the jokers down 1 and 2 cards, triple-cutting around them,
@@ -272,8 +343,13 @@ you rebuild.
   K1/K2 ciphertexts), Vigenère, Playfair, Rail Fence, Hill, Running Key I-IV
   (see below), both running-key-plus-transposition ciphers, Transposition:
   Periodic, and Transposition: Inscription+Rotation (hand-worked vectors,
-  plus the real Kryptos K3 plaintext/ciphertext for Inscription+Rotation).
-  Run with `node scripts/test_ciphers.js`.
+  plus the real Kryptos K3 plaintext/ciphertext for Inscription+Rotation),
+  the four Chaocipher variants, Typex (GCHQ CyberChef's own official
+  test vector), and the four "looks like Chaocipher" ciphers (hand-worked
+  vectors, an independent re-derivation of the Rule 30 truth table, and
+  structural checks that random keys actually satisfy the Hull-Dobell/
+  Fibonacci-lag-pair properties their design depends on). Run with
+  `node scripts/test_ciphers.js`.
 
 ## Notes on cipher fidelity
 
@@ -302,7 +378,20 @@ project) reported for it. Rotors/rings/positions are entered left to right
 report uses) — this KAT is in fact what caught a real bug where the code
 silently treated array index 0 as the *rightmost* rotor while the label
 claimed "left to right"; see `scripts/test_ciphers.js` for the exact
-settings translation. Chaocipher's permutation rule (which position each
+settings translation. No genuine Typex rotor wiring has ever been
+declassified, so - like GCHQ's own open-source
+[CyberChef](https://github.com/gchq/CyberChef) Typex simulator, which this
+implementation is checked against - Typex here uses one of CyberChef's
+published example rotor sets rather than real wartime wiring. Typex matches
+CyberChef's official "Typex: basic" test vector exactly
+(`tests/operations/tests/Typex.mjs` in the CyberChef repository) — the
+simplest of its three official Typex tests, run with no keyboard emulation
+(CyberChef's other two tests additionally emulate the physical keyboard's
+letter-combination shift-in/out encoding of digits, punctuation, and
+spaces, which is a keyboard-driven text convention rather than part of the
+core cipher, so — consistent with every other cipher in this tool, plain
+A-Z in, A-Z out — it's intentionally not reproduced here). Chaocipher's
+permutation rule (which position each
 disk rotates to the front, and which position gets moved where) was
 reverse-engineered by brute-force search against a vector generated by
 dcode.gr's Chaocipher tool, then locked in as a permanent KAT in
@@ -383,3 +472,28 @@ to be a widely-repeated approximate/folk description of the
 Inscription+Rotation mechanism above (336 = 42x8 = 14x24, and 4x48 = 192
 connects to those same grid dimensions) rather than an independently exact
 algorithm.
+
+The four "looks like Chaocipher" ciphers each reduce, once their own
+keystream is produced, to the same already-verified Running Key addition, so
+`scripts/test_ciphers.js` focuses on verifying each keystream itself:
+Transcendental Running Key against hand-computed values from pi/e's
+well-known leading digits (e.g. pi's 3.14159265358979... gives keystream
+`FPHAB` from offset 0); Linear Congruential Keystream against a hand-worked
+small example, plus a structural check that `randomKey()` always chooses
+Hull-Dobell-satisfying parameters (so its claim of full period - no
+detectable period for any practical message - actually holds, not just
+usually); Lagged Fibonacci Autokey against a hand-worked example using the
+literal (1,2) Fibonacci recurrence; and Cellular Automaton Running Key
+against Rule 30's canonical 8-row truth table, independently re-derived
+rather than just trusted, plus a locked-in vector. Pi and e's precomputed
+digit expansions (`js/data/transcendental_digits.js`, ~10,000 digits each)
+were fetched from public digit dumps on GitHub and cross-checked against
+each constant's well-known leading digits before being embedded. As an
+informal sanity check (not a permanent automated test, since exact values
+have natural sample-to-sample variance): encrypting the same ~2,500-letter
+sample text with each of these four ciphers, real Chaocipher, and a random
+key gave Index of Coincidence values of 0.038-0.046 - close to the
+flat/random target of 1/26 ≈ 0.0385, and far from typical English
+monoalphabetic-substitution ciphertext's ~0.066-0.068 - concretely bearing
+out the "lands in the same equivalence class" premise these four ciphers
+were built on.

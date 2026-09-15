@@ -15,6 +15,7 @@ function load(relPath) {
 
 load('js/data/dictionary_data.js');
 load('js/data/corpora_data.js');
+load('js/data/transcendental_digits.js');
 load('js/ciphers.js');
 load('js/generator.js');
 
@@ -839,6 +840,227 @@ console.log(`\nRound-trip + keyFromValues checks done. ${checks} checks, ${failu
   const key = CIPHERS.enigma.keyFromValues(values);
   const pt = CIPHERS.enigma.decrypt(ct, key);
   assertEq(pt, expectedPt, 'Enigma decrypts the Gillogly M3 test cipher to the real German plaintext');
+}
+
+// --- Typex: GCHQ's own CyberChef Typex simulator's official "Typex: basic"
+// test vector (github.com/gchq/CyberChef, tests/operations/tests/Typex.mjs)
+// - the simplest of its three official Typex tests, run with no keyboard
+// emulation (CyberChef's other two tests additionally emulate the physical
+// keyboard's letter-combination encoding of digits/punctuation/spaces,
+// which is why they aren't used here - see the cipher's own comment in
+// ciphers.js). No genuine Typex rotor wiring has ever been declassified,
+// so - like that CyberChef test itself - this uses one of its documented
+// example rotor sets, not real wartime wiring. Input "hello world, this is
+// a test message." reduces to letters only ("HELLOWORLDTHISISATESTMESSAGE",
+// 29 characters) before being run through the machine. ---
+{
+  const values = {
+    rotors: [
+      'MCYLPQUVRXGSAOWNBJEZDTFKHI<BFHNQUW',
+      'KHWENRCBISXJQGOFMAPVYZDLTU<BFHNQUW',
+      'BYPDZMGIKQCUSATREHOJNLFWXV<BFHNQUW',
+      'ZANJCGDLVHIXOBRPMSWQUKFYET<BFHNQUW',
+      'QXBGUTOVFCZPJIHSWERYNDAMLK<BFHNQUW',
+    ].join('\n'),
+    reversed: 'NNNYY',
+    ringSettings: '2-4-6-8-10', // letters B,D,F,H,J (1-based)
+    initialPositions: 'CEGIK',
+    reflector: 'AN BC FG IE KD LU MH OR TS VZ WQ XJ YP',
+    plugboard: 'EHZTLCVKFRPQSYANBUIWOJXGMD',
+  };
+  const key = CIPHERS.typex.keyFromValues(values);
+  const pt = onlyLetters('hello world, this is a test message.');
+  assertEq(pt, 'HELLOWORLDTHISISATESTMESSAGE', 'Typex test input reduces to the expected 29 letters');
+  const ct = CIPHERS.typex.encrypt(pt, key);
+  assertEq(ct, 'VIXQQVHLPNUCVLAQDZNZEAYATHWC', 'Typex matches CyberChef\'s official "Typex: basic" reference vector');
+  assertEq(CIPHERS.typex.decrypt(ct, key), pt, 'Typex self-reciprocal round-trip on the CyberChef reference vector');
+}
+
+// --- Typex: reversing a rotor twice must restore its original wiring
+// (physically flipping it back), and cut-and-pasting the same rotor set
+// with different reversed-flags must actually change the ciphertext -
+// guards against typexReverseWiring()/the reversed-flag plumbing being a
+// silent no-op. ---
+{
+  const CL = global.CipherLib;
+  const wiring = 'MCYLPQUVRXGSAOWNBJEZDTFKHI';
+  const onceReversed = CL.typexReverseWiring(wiring);
+  const twiceReversed = CL.typexReverseWiring(onceReversed);
+  assertEq(twiceReversed, wiring, 'Reversing a Typex rotor twice restores its original wiring');
+  assertTrue(onceReversed !== wiring, 'Reversing a Typex rotor actually changes its wiring');
+
+  const baseValues = {
+    rotors: [
+      'MCYLPQUVRXGSAOWNBJEZDTFKHI<BFHNQUW',
+      'KHWENRCBISXJQGOFMAPVYZDLTU<BFHNQUW',
+      'BYPDZMGIKQCUSATREHOJNLFWXV<BFHNQUW',
+      'ZANJCGDLVHIXOBRPMSWQUKFYET<BFHNQUW',
+      'QXBGUTOVFCZPJIHSWERYNDAMLK<BFHNQUW',
+    ].join('\n'),
+    ringSettings: '2-4-6-8-10',
+    initialPositions: 'CEGIK',
+    reflector: 'AN BC FG IE KD LU MH OR TS VZ WQ XJ YP',
+    plugboard: 'EHZTLCVKFRPQSYANBUIWOJXGMD',
+  };
+  const ctAllForward = CIPHERS.typex.encrypt('HELLOWORLDTHISISATESTMESSAGE', CIPHERS.typex.keyFromValues({ ...baseValues, reversed: 'NNNNN' }));
+  const ctAsSpecified = CIPHERS.typex.encrypt('HELLOWORLDTHISISATESTMESSAGE', CIPHERS.typex.keyFromValues({ ...baseValues, reversed: 'NNNYY' }));
+  assertTrue(ctAllForward !== ctAsSpecified, 'Typex reversed-rotor flags actually change the ciphertext');
+}
+
+// --- Typex: keyFromValues rejects malformed key material. ---
+{
+  const validRotors = [
+    'MCYLPQUVRXGSAOWNBJEZDTFKHI<BFHNQUW',
+    'KHWENRCBISXJQGOFMAPVYZDLTU<BFHNQUW',
+    'BYPDZMGIKQCUSATREHOJNLFWXV<BFHNQUW',
+    'ZANJCGDLVHIXOBRPMSWQUKFYET<BFHNQUW',
+    'QXBGUTOVFCZPJIHSWERYNDAMLK<BFHNQUW',
+  ].join('\n');
+  const validRest = { reversed: 'NNNYY', ringSettings: '2-4-6-8-10', initialPositions: 'CEGIK', reflector: 'AN BC FG IE KD LU MH OR TS VZ WQ XJ YP', plugboard: 'EHZTLCVKFRPQSYANBUIWOJXGMD' };
+
+  function expectThrow(values, label) {
+    let threw = false;
+    try { CIPHERS.typex.keyFromValues(values); } catch (e) { threw = true; }
+    assertTrue(threw, label);
+  }
+  expectThrow({ rotors: validRotors.split('\n').slice(0, 4).join('\n'), ...validRest }, 'Typex rejects fewer than 5 rotors');
+  expectThrow({ rotors: 'ABCDEFGHIJKLMNOPQRSTUVWXY<A\n' + validRotors.split('\n').slice(1).join('\n'), ...validRest }, 'Typex rejects a rotor wiring with a repeated/missing letter');
+  expectThrow({ rotors: validRotors, ...validRest, reversed: 'NNNY' }, 'Typex rejects a reversed-flags string that is not exactly 5 characters');
+  expectThrow({ rotors: validRotors, ...validRest, ringSettings: '2-4-6-8-27' }, 'Typex rejects a ring setting outside 1-26');
+  expectThrow({ rotors: validRotors, ...validRest, initialPositions: 'CEGI' }, 'Typex rejects fewer than 5 initial positions');
+  expectThrow({ rotors: validRotors, ...validRest, reflector: 'AA BC FG IE KD LU MH OR TS VZ WQ XJ YP' }, 'Typex rejects a reflector that connects a letter to itself');
+  expectThrow({ rotors: validRotors, ...validRest, reflector: 'AN AB FG IE KD LU MH OR TS VZ WQ XJ YP' }, 'Typex rejects a reflector that connects a letter more than once');
+  expectThrow({ rotors: validRotors, ...validRest, plugboard: 'AABCDEFGHIJKLMNOPQRSTUVWXY' }, 'Typex rejects a plugboard with a repeated letter');
+
+  // Blank plugboard is valid (defaults to no-op A-Z).
+  const key = CIPHERS.typex.keyFromValues({ rotors: validRotors, ...validRest, plugboard: '' });
+  assertEq(key.plugboardWiring, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'Typex blank plugboard defaults to the identity substitution');
+}
+
+// --- "Looks like Chaocipher" ciphers: hand-worked vectors and validation
+// checks for the four new members of that equivalence class (see the
+// comment above their registration in ciphers.js). Each is fundamentally
+// C = P + K (mod 26) once its own keystream K is produced, so these tests
+// focus on verifying K itself is computed correctly - the addition/
+// subtraction step is the same one already exercised by Running Key. ---
+
+// --- Transcendental Running Key ---
+{
+  // pi's decimal expansion starts 3.14159265358979... -> as consecutive
+  // digit pairs from offset 0: 31, 41, 59, 26, 53 -> mod 26: 5, 15, 7, 0, 1
+  // -> F, P, H, A, B. Hand-computable directly from the well-known digits.
+  const key = CIPHERS.transcendental_running_key.keyFromValues({ constant: 'pi', offset: '0' });
+  assertEq(CIPHERS.transcendental_running_key.encrypt('A', key), 'F', 'Transcendental Running Key (pi, offset 0): hand-verified first letter');
+  assertEq(CIPHERS.transcendental_running_key.encrypt('AAAAA', key), 'FPHAB', 'Transcendental Running Key (pi, offset 0): hand-verified 5-letter keystream');
+  assertEq(CIPHERS.transcendental_running_key.decrypt('FPHAB', key), 'AAAAA', 'Transcendental Running Key (pi) decrypt round-trip');
+
+  // e's decimal expansion starts 2.71828182845... -> pairs 27,18,28,18,28
+  // -> mod 26: 1, 18, 2, 18, 2 -> B, S, C, S, C.
+  const keyE = CIPHERS.transcendental_running_key.keyFromValues({ constant: 'e', offset: '0' });
+  assertEq(CIPHERS.transcendental_running_key.encrypt('AAAAA', keyE), 'BSCSC', 'Transcendental Running Key (e, offset 0): hand-verified 5-letter keystream');
+
+  let threw = false;
+  try { CIPHERS.transcendental_running_key.keyFromValues({ constant: 'phi', offset: '0' }); } catch (err) { threw = true; }
+  assertTrue(threw, 'Transcendental Running Key rejects an unsupported constant');
+
+  threw = false;
+  try {
+    const nearEnd = CIPHERS.transcendental_running_key.keyFromValues({ constant: 'pi', offset: '9990' });
+    CIPHERS.transcendental_running_key.encrypt('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', nearEnd); // needs 60 more digits than remain
+  } catch (err) { threw = true; }
+  assertTrue(threw, 'Transcendental Running Key rejects a request that runs past the precomputed digits');
+
+  assertTrue(global.CIPHERGEN_TRANSCENDENTAL_DIGITS.pi.length >= 5000 && global.CIPHERGEN_TRANSCENDENTAL_DIGITS.e.length >= 5000, 'At least 5000 digits of pi and e are precomputed');
+}
+
+// --- Linear Congruential Keystream ---
+{
+  // X0=7, a=3, c=5, m=100: X1=(21+5)%100=26 -> mod26=0 -> A
+  //                         X2=(78+5)%100=83 -> mod26=5 -> F
+  //                         X3=(249+5)%100=54 -> mod26=2 -> C
+  const key = { multiplier: 3, increment: 5, modulus: 100, seed: 7 };
+  assertEq(CIPHERS.lcg_keystream.encrypt('AAA', key), 'AFC', 'Linear Congruential Keystream: hand-worked vector (a=3,c=5,m=100,seed=7)');
+  assertEq(CIPHERS.lcg_keystream.decrypt('AFC', key), 'AAA', 'Linear Congruential Keystream decrypt round-trip');
+
+  // randomKey() must always satisfy the Hull-Dobell theorem for its chosen
+  // power-of-10 modulus (a ≡ 1 mod 20; c coprime to 10) - i.e. full period,
+  // every time, not just "usually".
+  for (let i = 0; i < 30; i++) {
+    const rk = CIPHERS.lcg_keystream.randomKey().key;
+    assertTrue([10000, 100000, 1000000].includes(rk.modulus), `LCG randomKey ${i}: modulus is one of the supported power-of-10 values`);
+    assertEq((rk.multiplier - 1) % 20, 0, `LCG randomKey ${i}: multiplier satisfies Hull-Dobell (a ≡ 1 mod 20)`);
+    assertTrue(rk.increment % 2 !== 0 && rk.increment % 5 !== 0, `LCG randomKey ${i}: increment is coprime to 10 (Hull-Dobell)`);
+  }
+
+  const badParams = [
+    [{ multiplier: '3', increment: '5', modulus: '10', seed: '1' }, 'a modulus below 26'],
+    [{ multiplier: '3', increment: '5', modulus: '100', seed: '100' }, 'a seed equal to the modulus'],
+    [{ multiplier: '0', increment: '5', modulus: '100', seed: '1' }, 'a non-positive multiplier'],
+  ];
+  badParams.forEach(([values, label]) => {
+    let bad = false;
+    try { CIPHERS.lcg_keystream.keyFromValues(values); } catch (err) { bad = true; }
+    assertTrue(bad, `Linear Congruential Keystream rejects ${label}`);
+  });
+}
+
+// --- Lagged Fibonacci Autokey ---
+{
+  // lags (1,2) [ordinary Fibonacci recurrence], primer "AB" (positions -2,-1).
+  // stream=[A,B]; i=0: k=stream[1]+stream[0]=B+A=1+0=1, P=C(2) -> C=D(3), push C.
+  //          i=1: k=stream[2]+stream[1]=C+B=2+1=3, P=A(0) -> C=D(3), push A.
+  //          i=2: k=stream[3]+stream[2]=A+C=0+2=2, P=T(19) -> C=V(21).
+  const key = { lag1: 1, lag2: 2, primer: 'AB' };
+  assertEq(CIPHERS.lagged_fibonacci_autokey.encrypt('CAT', key), 'DDV', 'Lagged Fibonacci Autokey hand-worked vector (lags 1,2, primer AB)');
+  assertEq(CIPHERS.lagged_fibonacci_autokey.decrypt('DDV', key), 'CAT', 'Lagged Fibonacci Autokey decrypt round-trip');
+
+  const fibonacciLagPairs = [[1, 2], [2, 3], [3, 5], [5, 8], [8, 13]];
+  for (let i = 0; i < 20; i++) {
+    const rk = CIPHERS.lagged_fibonacci_autokey.randomKey().key;
+    assertTrue(fibonacciLagPairs.some(([a, b]) => a === rk.lag1 && b === rk.lag2), `Lagged Fibonacci randomKey ${i}: lag pair is one of the offered Fibonacci pairs`);
+    assertEq(rk.primer.length, Math.max(rk.lag1, rk.lag2), `Lagged Fibonacci randomKey ${i}: primer length matches max(lag1,lag2)`);
+  }
+
+  const badParams = [
+    [{ lags: '3,3', primer: 'ABC' }, 'equal lag values'],
+    [{ lags: '3,5', primer: 'ABC' }, 'a primer shorter than max(lag1,lag2)'],
+    [{ lags: '3,5', primer: 'ABCDEF' }, 'a primer longer than max(lag1,lag2)'],
+    [{ lags: '0,5', primer: 'ABCDE' }, 'a non-positive lag'],
+  ];
+  badParams.forEach(([values, label]) => {
+    let bad = false;
+    try { CIPHERS.lagged_fibonacci_autokey.keyFromValues(values); } catch (err) { bad = true; }
+    assertTrue(bad, `Lagged Fibonacci Autokey rejects ${label}`);
+  });
+}
+
+// --- Cellular Automaton Running Key (Rule 30) ---
+{
+  // Independently re-derive Rule 30's canonical 8-row truth table (new
+  // center = left XOR (center OR right)) directly against rule30Step, using
+  // a length-3 cyclic row so [row[0],row[1],row[2]] = [left,center,right]
+  // unambiguously for the middle index.
+  const CL = global.CipherLib;
+  const RULE30_TRUTH = { '111': 0, '110': 0, '101': 0, '100': 1, '011': 1, '010': 1, '001': 1, '000': 0 };
+  Object.entries(RULE30_TRUTH).forEach(([pattern, expected]) => {
+    const row = pattern.split('').map(Number);
+    const next = CL.rule30Step(row);
+    assertEq(next[1], expected, `Rule 30 truth table: neighborhood ${pattern} -> ${expected}`);
+  });
+
+  const key = { keyword: 'WOLFRAM', startGeneration: 0 };
+  const ct = CIPHERS.rule30_running_key.encrypt('THEQUICKBROWNFOX', key);
+  assertEq(ct, 'YKJFOCSNFFTBBHQA', 'Cellular Automaton Running Key (Rule 30) vector (keyword WOLFRAM, start 0)');
+  assertEq(CIPHERS.rule30_running_key.decrypt(ct, key), 'THEQUICKBROWNFOX', 'Cellular Automaton Running Key decrypt round-trip');
+
+  const ctDifferentKeyword = CIPHERS.rule30_running_key.encrypt('THEQUICKBROWNFOX', { keyword: 'TURING', startGeneration: 0 });
+  assertTrue(ctDifferentKeyword !== ct, 'Cellular Automaton Running Key: changing the keyword changes the keystream');
+  const ctDifferentStart = CIPHERS.rule30_running_key.encrypt('THEQUICKBROWNFOX', { keyword: 'WOLFRAM', startGeneration: 50 });
+  assertTrue(ctDifferentStart !== ct, 'Cellular Automaton Running Key: changing the warm-up generation count changes the keystream');
+
+  let threw = false;
+  try { CIPHERS.rule30_running_key.keyFromValues({ keyword: 'WOLFRAM', startGeneration: '-1' }); } catch (err) { threw = true; }
+  assertTrue(threw, 'Cellular Automaton Running Key rejects a negative warm-up generation count');
 }
 
 // --- ADFGX / ADFGVX / Bifid / Trifid / Myszkowski / Porta / Autokey / Running key / Scytale / Double columnar / Homophonic / Simple substitution round-trip already covered above generically ---

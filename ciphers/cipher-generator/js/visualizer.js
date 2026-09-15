@@ -18,7 +18,7 @@
     CIPHERS, ALPHABET, mod, letterNum, numLetter, onlyLetters, keyedAlphabet26,
     keyedSymbolSequence, keywordColumnRanks, orderFromRanks, rangeArray,
     buildHomophoneTables, buildPolybiusSquare, buildTrifidCube, buildPlayfairGrid,
-    matVecMul, buildEnigmaMachine, chaoStep,
+    matVecMul, buildEnigmaMachine, buildTypexMachine, chaoStep,
     SOLITAIRE_JOKER_A, SOLITAIRE_JOKER_B, solitairePassphraseKey, solitaireRoundTraced,
     solitaireNextKeystreamValue, solitaireCardValue, solitaireKeystreamValue,
     mirdekVal, mirdekSetup, mirdekCountedCutWithTrace, mirdekLetterSearch, mirdekDealN,
@@ -881,6 +881,41 @@
     hoverCt(state, j) { const r = enigmaCommon(state, j); return { pt: [j], keyIds: r.keyIds, current: r.current }; },
   };
 
+  // ---- Typex ----
+  // Same trick as Enigma above: rotors step on every character regardless
+  // of which letter is fed in, so running a fresh machine over 'A's and
+  // recording positions after each step reproduces the exact position
+  // sequence encrypt()/decrypt() went through, with no risk of drifting
+  // from what they actually do.
+  function typexAllPositions(key, n) {
+    const machine = buildTypexMachine(key);
+    const seq = [];
+    for (let i = 0; i < n; i++) { machine.encodeChar('A'); seq.push(machine.getPositions()); }
+    return seq;
+  }
+  ADAPTERS.typex = {
+    build(pt, ct, key) { return { pt, ct, key, positionsSeq: typexAllPositions(key, pt.length) }; },
+    renderKeyPanel(container, state) {
+      const k = state.key;
+      container.appendChild(el('div', 'viz-subheading', 'Rotors (left to right; the last two never step)'));
+      k.rotors.forEach((r, i) => {
+        const label = i < 3 ? `Rotor ${i + 1}` : `Rotor ${i + 1} (static)`;
+        const spec = r.steps ? `${r.wiring}<${r.steps}` : r.wiring;
+        container.appendChild(el('p', 'viz-note',
+          `${label}: ${spec}${r.reversed ? ' (reversed)' : ''} — ring ${k.ringSettings[i]}, start ${k.initialPositions[i]}`));
+      });
+      container.appendChild(el('div', 'viz-subheading', 'Reflector'));
+      container.appendChild(el('p', 'viz-note', k.reflectorPairs.map((p) => p.join('')).join(' ')));
+      container.appendChild(el('div', 'viz-subheading', 'Input plugboard'));
+      container.appendChild(el('p', 'viz-note', `${k.plugboardWiring} (a full substitution ahead of the rotors, not swapped pairs like Enigma's)`));
+      container.appendChild(el('p', 'viz-note',
+        'The first three rotors step with every letter typed (rotor 3 every time; rotor 2 and rotor 1 depend on stepping points, with the same double-stepping anomaly as Enigma); the last two are static. Hover a letter to see all 5 rotor positions at that step.'));
+    },
+    formulaTemplate: null,
+    hoverPt(state, i) { const positions = state.positionsSeq[i].map(numLetter); return { ct: [i], current: `Rotor positions when encoding this letter (after stepping), left to right: ${positions.join(' ')}` }; },
+    hoverCt(state, j) { const positions = state.positionsSeq[j].map(numLetter); return { pt: [j], current: `Rotor positions when encoding this letter (after stepping), left to right: ${positions.join(' ')}` }; },
+  };
+
   // ---------------------------------------------------------------------
   // Playing-card tile helpers, shared by Solitaire and Mirdek.
   // ---------------------------------------------------------------------
@@ -1545,6 +1580,26 @@
     transposition_running_key: { values: { transKey: '3,1,4,2', keyText: RUNNING_KEY_SAMPLE } },
     vigenere: { values: { keyword: 'PALIMPSEST' } },
     enigma: { values: { rotors: 'II-V-I', ringSettings: '4-11-22', initialPositions: 'QCM', reflector: 'B', plugboard: 'AB CD' } },
+    // GCHQ CyberChef's own official "Typex: basic" test vector (see
+    // scripts/test_ciphers.js) - loading this sample reproduces its exact
+    // reference ciphertext letter-for-letter.
+    typex: {
+      values: {
+        rotors: [
+          'MCYLPQUVRXGSAOWNBJEZDTFKHI<BFHNQUW',
+          'KHWENRCBISXJQGOFMAPVYZDLTU<BFHNQUW',
+          'BYPDZMGIKQCUSATREHOJNLFWXV<BFHNQUW',
+          'ZANJCGDLVHIXOBRPMSWQUKFYET<BFHNQUW',
+          'QXBGUTOVFCZPJIHSWERYNDAMLK<BFHNQUW',
+        ].join('\n'),
+        reversed: 'NNNYY',
+        ringSettings: '2-4-6-8-10',
+        initialPositions: 'CEGIK',
+        reflector: 'AN BC FG IE KD LU MH OR TS VZ WQ XJ YP',
+        plugboard: 'EHZTLCVKFRPQSYANBUIWOJXGMD',
+      },
+      pt: 'HELLO WORLD, THIS IS A TEST MESSAGE.',
+    },
     beaufort: { values: { keyword: 'FORTIFICATION' } },
     porta: { values: { keyword: 'PORTA' } },
     playfair: { values: { keyword: 'MONARCHY' } },
@@ -1589,7 +1644,7 @@
       const wrap = document.createElement('label'); wrap.className = 'field';
       const span = document.createElement('span'); span.textContent = f.label; wrap.appendChild(span);
       let input;
-      if (f.type === 'textarea') { input = document.createElement('textarea'); input.rows = 2; }
+      if (f.type === 'textarea') { input = document.createElement('textarea'); input.rows = f.rows || 2; }
       else { input = document.createElement('input'); input.type = f.type === 'number' ? 'number' : 'text'; if (f.min !== undefined) input.min = f.min; if (f.max !== undefined) input.max = f.max; }
       input.dataset.fieldName = f.name;
       input.placeholder = f.placeholder || '';
@@ -1737,7 +1792,12 @@
     const sample = SAMPLES[cipherSelect.value] || { values: {} };
     writeVizFieldValues(sample.values);
     source = 'pt';
-    ptInput.value = DEFAULT_PT_DISPLAY;
+    // Most samples just supply a good key and run it against the same
+    // shared demo plaintext; a sample can override `pt` when it's built
+    // around a specific reference vector's own plaintext instead (see the
+    // Typex sample, whose key/plaintext pair reproduces CyberChef's
+    // official test vector's ciphertext exactly).
+    ptInput.value = sample.pt || DEFAULT_PT_DISPLAY;
     ctInput.value = '';
     hideVizError();
     recompute();

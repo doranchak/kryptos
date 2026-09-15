@@ -1270,6 +1270,284 @@
   });
 
   // ---------------------------------------------------------------------
+  // "Looks like Chaocipher" ciphers.
+  //
+  // A classifier that flags something as "probably Chaocipher" almost
+  // certainly isn't detecting Chaocipher's specific disk-splicing mechanism
+  // (that's invisible in ciphertext alone) - it's detecting a *statistical
+  // signature*: aperiodic (no repeating period a Kasiski/IC-style scan can
+  // find within a practical message length), close to flat letter
+  // frequency, and monoalphabetic-per-position (exactly one ciphertext
+  // letter per plaintext letter - no fractionation into coordinate pairs
+  // like ADFGX/Bifid, no multi-letter blocks like Hill). That's an
+  // equivalence class, not a single mechanism, and Chaocipher (with its own
+  // four variants above) is only one inhabitant of it. The four ciphers
+  // below are unrelated to Chaocipher and to each other in mechanism - a
+  // transcendental constant's digit expansion, a numeric recurrence, a
+  // dual-tap autokey, and a cellular automaton - but each was chosen
+  // specifically because it lands in the same class, as a way of asking
+  // whether a classifier keying on the statistical fingerprint alone will
+  // false-positive on all of them. All four are additive stream ciphers at
+  // heart (C = P + K mod 26, K produced by very different means), which
+  // "no detectable period" and "flat frequency" already implies is the
+  // easiest way to land in this class deliberately - so all four reuse the
+  // exact same, already-verified Vigenere-style addition
+  // (runningKeyStraightEncrypt/Decrypt above) once they've produced K.
+  // ---------------------------------------------------------------------
+
+  // --- Transcendental Running Key ------------------------------------------
+  // The key is "start at digit N of pi (or e)" - nothing else needs to be
+  // shared or stored, since both parties can independently (re)compute the
+  // same digits from the constant's own definition. Two decimal digits at a
+  // time (00-99, reduced mod 26) become one keystream letter. Because pi
+  // and e are provably irrational, their decimal expansions never repeat -
+  // no period exists at all, let alone a short detectable one - and their
+  // digits pass standard statistical randomness tests, which is exactly
+  // "flat frequency" for this purpose. (This is a real, if niche, idea in
+  // amateur cryptography - "why memorize or hide a key when you can just
+  // agree on which transcendental number, and where to start?") Digits
+  // beyond what's precomputed in js/data/transcendental_digits.js aren't
+  // available, so - like Running Key's own "text shorter than the
+  // plaintext" limit - very long requests starting near the end of the
+  // precomputed digits will fail with a clear error rather than silently
+  // running out.
+  // ---------------------------------------------------------------------
+  const TRANSCENDENTAL_NAMES = { pi: 'pi (3.14159...)', e: 'e (2.71828...)' };
+  function transcendentalKeyStream(constant, offset, length) {
+    const digits = (global.CIPHERGEN_TRANSCENDENTAL_DIGITS || {})[constant];
+    if (!digits) throw new Error(`Unknown constant "${constant}".`);
+    const needed = length * 2;
+    if (offset + needed > digits.length) {
+      throw new Error(`Only ${digits.length} digits of ${TRANSCENDENTAL_NAMES[constant] || constant} are precomputed; offset ${offset} plus the ${needed} digits this message needs (2 per letter) goes past the end. Try a smaller offset or a shorter message.`);
+    }
+    let out = '';
+    for (let i = 0; i < length; i++) {
+      out += numLetter(parseInt(digits.substr(offset + i * 2, 2), 10) % 26);
+    }
+    return out;
+  }
+  register({
+    id: 'transcendental_running_key',
+    label: 'Transcendental Running Key',
+    fields: [
+      { name: 'constant', label: 'Constant ("pi" or "e")', type: 'text', placeholder: 'pi' },
+      { name: 'offset', label: 'Starting digit offset (0-based, into the decimal expansion)', type: 'number', min: 0 },
+    ],
+    randomKey(opts) {
+      const ptLength = (opts && opts.ptLength) || 97;
+      const constant = randChoice(Object.keys(TRANSCENDENTAL_NAMES));
+      const digits = global.CIPHERGEN_TRANSCENDENTAL_DIGITS[constant];
+      const maxOffset = Math.max(0, digits.length - ptLength * 2 - 2);
+      const offset = randInt(0, maxOffset);
+      return { key: { constant, offset }, values: { constant, offset: String(offset) } };
+    },
+    keyFromValues(values) {
+      const raw = (values.constant || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+      const constant = (raw === 'pi') ? 'pi' : (raw === 'e') ? 'e' : null;
+      if (!constant) throw new Error('Constant must be "pi" or "e".');
+      const offset = parseInt(values.offset, 10);
+      if (!Number.isInteger(offset) || offset < 0) throw new Error('Offset must be a non-negative integer.');
+      return { constant, offset };
+    },
+    keyInfo(key) { return `constant=${key.constant} offset=${key.offset}`; },
+    encrypt(pt, key) { return runningKeyStraightEncrypt(pt, { keyText: transcendentalKeyStream(key.constant, key.offset, pt.length) }); },
+    decrypt(ct, key) { return runningKeyStraightDecrypt(ct, { keyText: transcendentalKeyStream(key.constant, key.offset, ct.length) }); },
+  });
+
+  // --- Linear Congruential Keystream ---------------------------------------
+  // A hand-computable numeric recurrence - X[n+1] = (a*X[n] + c) mod m,
+  // the classic "linear congruential generator" used in countless real
+  // pseudorandom number generators - reduced mod 26 to give one keystream
+  // letter per step. With m a power of 10 (so a person could genuinely
+  // grind through the multiply-add-and-drop-the-high-digits by hand) and
+  // a,c chosen to satisfy the Hull-Dobell theorem (a ≡ 1 mod 20, c coprime
+  // to 10, for m = 10^k, k>=2), the generator visits all m states before
+  // repeating - so for any message well under m letters, no period is
+  // detectable at all, even though one technically exists (this is the
+  // same honest caveat Enigma/Typex's rotor-cycle "no detectable period"
+  // already carries). randomKey() always picks Hull-Dobell-satisfying
+  // parameters; manual entry allows any integers, including ones that
+  // produce a short, weak period - that's the user's own experiment.
+  // ---------------------------------------------------------------------
+  function lcgKeyStream(a, c, m, seed, length) {
+    let x = mod(seed, m);
+    let out = '';
+    for (let i = 0; i < length; i++) {
+      x = mod(a * x + c, m);
+      out += numLetter(mod(x, 26));
+    }
+    return out;
+  }
+  register({
+    id: 'lcg_keystream',
+    label: 'Linear Congruential Keystream',
+    fields: [
+      { name: 'multiplier', label: 'Multiplier (a)', type: 'number', min: 1 },
+      { name: 'increment', label: 'Increment (c)', type: 'number', min: 0 },
+      { name: 'modulus', label: 'Modulus (m)', type: 'number', min: 26 },
+      { name: 'seed', label: 'Seed (X0, 0 to m-1)', type: 'number', min: 0 },
+    ],
+    randomKey() {
+      const modulus = randChoice([10000, 100000, 1000000]);
+      const steps20 = Math.floor((modulus - 1) / 20);
+      const multiplier = 1 + 20 * randInt(1, Math.max(1, steps20));
+      let increment;
+      do { increment = randInt(1, modulus - 1); } while (increment % 2 === 0 || increment % 5 === 0);
+      const seed = randInt(0, modulus - 1);
+      const key = { multiplier, increment, modulus, seed };
+      return { key, values: { multiplier: String(multiplier), increment: String(increment), modulus: String(modulus), seed: String(seed) } };
+    },
+    keyFromValues(values) {
+      const multiplier = parseInt(values.multiplier, 10);
+      const increment = parseInt(values.increment, 10);
+      const modulus = parseInt(values.modulus, 10);
+      const seed = parseInt(values.seed, 10);
+      if (!Number.isInteger(modulus) || modulus < 26) throw new Error('Modulus must be an integer >= 26.');
+      if (!Number.isInteger(multiplier) || multiplier < 1) throw new Error('Multiplier must be a positive integer.');
+      if (!Number.isInteger(increment) || increment < 0) throw new Error('Increment must be a non-negative integer.');
+      if (!Number.isInteger(seed) || seed < 0 || seed >= modulus) throw new Error('Seed must be an integer from 0 to m-1.');
+      return { multiplier, increment, modulus, seed };
+    },
+    keyInfo(key) { return `a=${key.multiplier} c=${key.increment} m=${key.modulus} seed=${key.seed}`; },
+    encrypt(pt, key) { return runningKeyStraightEncrypt(pt, { keyText: lcgKeyStream(key.multiplier, key.increment, key.modulus, key.seed, pt.length) }); },
+    decrypt(ct, key) { return runningKeyStraightDecrypt(ct, { keyText: lcgKeyStream(key.multiplier, key.increment, key.modulus, key.seed, ct.length) }); },
+  });
+
+  // --- Lagged Fibonacci Autokey ---------------------------------------------
+  // Ordinary (single-lag) Autokey above uses the plaintext itself, shifted
+  // by the primer's length, as the running key. This generalizes that to
+  // two taps combined by addition - K[i] = P[i-lag1] + P[i-lag2] (mod 26) -
+  // the letter-cipher analogue of a lagged Fibonacci generator, a real
+  // family of pseudorandom generators built the same way (X[n] =
+  // X[n-lag1] OP X[n-lag2]). The lag pairs offered are literally
+  // consecutive Fibonacci numbers (1,2), (2,3), (3,5), (5,8), (8,13), so
+  // "Fibonacci" describes both which positions feed the recurrence and the
+  // fact that it's a two-term additive recurrence at all. A primer of
+  // max(lag1,lag2) letters seeds the positions before the message starts;
+  // decryption works because by the time position i is decrypted, both
+  // P[i-lag1] and P[i-lag2] are already known (either from the primer or
+  // from earlier in the message), exactly as ordinary Autokey's own single
+  // tap already relies on.
+  // ---------------------------------------------------------------------
+  const FIBONACCI_LAG_PAIRS = [[1, 2], [2, 3], [3, 5], [5, 8], [8, 13]];
+  function laggedFibonacciProcess(text, key, isEncrypt) {
+    const { lag1, lag2, primer } = key;
+    const stream = primer.split('');
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+      const idx = stream.length;
+      const k = mod(letterNum(stream[idx - lag1]) + letterNum(stream[idx - lag2]), 26);
+      let p;
+      if (isEncrypt) {
+        p = text[i];
+        out += numLetter(letterNum(p) + k);
+      } else {
+        p = numLetter(letterNum(text[i]) - k);
+        out += p;
+      }
+      stream.push(p);
+    }
+    return out;
+  }
+  register({
+    id: 'lagged_fibonacci_autokey',
+    label: 'Lagged Fibonacci Autokey',
+    fields: [
+      { name: 'lags', label: 'Lag pair (two Fibonacci numbers, e.g. 3,5)', type: 'text', placeholder: '3,5' },
+      { name: 'primer', label: 'Primer (exactly max(lag1,lag2) letters, covering the positions immediately before the message)', type: 'text', placeholder: 'e.g. HAWKS' },
+    ],
+    randomKey() {
+      const [lag1, lag2] = randChoice(FIBONACCI_LAG_PAIRS);
+      const primer = shuffled(ALPHABET.split('')).slice(0, Math.max(lag1, lag2)).join('');
+      return { key: { lag1, lag2, primer }, values: { lags: `${lag1},${lag2}`, primer } };
+    },
+    keyFromValues(values) {
+      const parts = (values.lags || '').split(/[,\s]+/).filter(Boolean).map((v) => parseInt(v, 10));
+      if (parts.length !== 2 || parts.some((v) => !Number.isInteger(v) || v < 1) || parts[0] === parts[1]) {
+        throw new Error('Specify two distinct positive lag values (e.g. 3,5).');
+      }
+      const [lag1, lag2] = parts;
+      const primer = onlyLetters(values.primer);
+      const needed = Math.max(lag1, lag2);
+      if (primer.length !== needed) throw new Error(`Primer must be exactly ${needed} letters long (max of the two lags).`);
+      return { lag1, lag2, primer };
+    },
+    keyInfo(key) { return `lags=${key.lag1},${key.lag2} primer=${key.primer}`; },
+    encrypt(pt, key) { return laggedFibonacciProcess(pt, key, true); },
+    decrypt(ct, key) { return laggedFibonacciProcess(ct, key, false); },
+  });
+
+  // --- Cellular Automaton Running Key (Rule 30) -----------------------------
+  // Wolfram's "Rule 30" elementary cellular automaton - each cell's next
+  // state is (left XOR (center OR right)) - is a genuine, real-world
+  // example of simple deterministic rules producing output that passes
+  // standard statistical randomness tests; a version of it was Mathematica's
+  // own default random-number generator for years, taking the center
+  // column's bit each generation as the output stream. Here, a keyword
+  // seeds the initial row (tiled to fill it), `startGeneration` generations
+  // are run and discarded as a warm-up, and every 5 further generations'
+  // worth of center-column bits become one keystream letter (0-31, reduced
+  // mod 26). The automaton's 101-cell row is a finite state machine, so it
+  // is technically periodic - but its state space (2^101 possible rows) is
+  // large enough that no period is detectable within any practical message
+  // length, the same honest caveat as the LCG cipher above.
+  // ---------------------------------------------------------------------
+  const RULE30_WIDTH = 101;
+  function rule30InitialRow(keyword, width) {
+    const base = [];
+    for (const ch of onlyLetters(keyword)) {
+      const v = letterNum(ch);
+      for (let b = 4; b >= 0; b--) base.push((v >> b) & 1);
+    }
+    if (base.length === 0) base.push(1);
+    return Array.from({ length: width }, (_, i) => base[i % base.length]);
+  }
+  function rule30Step(row) {
+    const n = row.length;
+    const next = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const left = row[mod(i - 1, n)], center = row[i], right = row[mod(i + 1, n)];
+      next[i] = left ^ (center | right);
+    }
+    return next;
+  }
+  function rule30KeyStream(keyword, startGeneration, length) {
+    let row = rule30InitialRow(keyword, RULE30_WIDTH);
+    for (let g = 0; g < startGeneration; g++) row = rule30Step(row);
+    const center = Math.floor(RULE30_WIDTH / 2);
+    let out = '';
+    for (let i = 0; i < length; i++) {
+      let v = 0;
+      for (let b = 0; b < 5; b++) { row = rule30Step(row); v = (v << 1) | row[center]; }
+      out += numLetter(v % 26);
+    }
+    return out;
+  }
+  register({
+    id: 'rule30_running_key',
+    label: 'Cellular Automaton Running Key (Rule 30)',
+    fields: [
+      { name: 'keyword', label: 'Keyword (seeds the automaton\'s starting row)', type: 'text', placeholder: 'e.g. WOLFRAM' },
+      { name: 'startGeneration', label: 'Warm-up generations to run before reading the keystream', type: 'number', min: 0 },
+    ],
+    randomKey() {
+      const keyword = pickDictionaryWord(5, 9);
+      const startGeneration = randInt(0, 500);
+      return { key: { keyword, startGeneration }, values: { keyword, startGeneration: String(startGeneration) } };
+    },
+    keyFromValues(values) {
+      const keyword = onlyLetters(values.keyword);
+      validateLength(keyword, 'Keyword');
+      const startGeneration = parseInt(values.startGeneration, 10);
+      if (!Number.isInteger(startGeneration) || startGeneration < 0) throw new Error('Warm-up generations must be a non-negative integer.');
+      return { keyword, startGeneration };
+    },
+    keyInfo(key) { return `keyword=${key.keyword} start=${key.startGeneration}`; },
+    encrypt(pt, key) { return runningKeyStraightEncrypt(pt, { keyText: rule30KeyStream(key.keyword, key.startGeneration, pt.length) }); },
+    decrypt(ct, key) { return runningKeyStraightDecrypt(ct, { keyText: rule30KeyStream(key.keyword, key.startGeneration, ct.length) }); },
+  });
+
+  // ---------------------------------------------------------------------
   // Rail fence
   // ---------------------------------------------------------------------
   register({
@@ -2394,6 +2672,218 @@
   });
 
   // ---------------------------------------------------------------------
+  // Typex (British WW2 rotor machine, based on Enigma with several
+  // improvements). Five rotors instead of three - the two nearest the
+  // keyboard/plugboard never step ("static"), only the three nearest the
+  // reflector do - and each rotor can carry several stepping points (real
+  // Typex rotor casings reportedly held 5, 7, or 9 notches, vs. Enigma's
+  // one), plus each rotor can be inserted "reversed" (physically flipped),
+  // doubling the usable wirings per physical rotor. Typex also replaces
+  // Enigma's plugboard with a full 26-letter substitution "input plugboard"
+  // (not restricted to swapped pairs) ahead of the rotors, and - in the
+  // Mark 22 modelled here - makes the reflector itself a configurable set
+  // of plugboard pairs rather than a fixed wiring table.
+  //
+  // No genuine Typex rotor wiring has ever been declassified, so - like
+  // GCHQ's own CyberChef Typex simulator, which this implementation is
+  // checked against - this cipher exposes the rotor wirings, reflector,
+  // and plugboard as free-text key material rather than a fixed named set
+  // (there's no historical "rotor I/II/III" to name here the way there is
+  // for Enigma). Algorithm verified letter-for-letter against CyberChef's
+  // own "Typex: basic" test vector (see scripts/test_ciphers.js) - the
+  // simplest of CyberChef's official Typex tests, run with no keyboard
+  // emulation, which is the same convention every other cipher in this
+  // tool uses (plain A-Z in, A-Z out); CyberChef's other two Typex tests
+  // additionally emulate the physical keyboard's letter-combination
+  // shift-in/out encoding of digits, punctuation and spaces, which is a
+  // keyboard-driven text convention rather than part of the core cipher,
+  // so it's intentionally not reproduced here.
+  // ---------------------------------------------------------------------
+
+  // Physically "flip" a rotor: reversing it negates both which input
+  // contact each wire starts from and which output contact it ends at,
+  // each mod 26 (this is how CyberChef's Typex simulator - and, per its
+  // author, the real machine's reversible wiring cores - models it).
+  function typexReverseWiring(wiring) {
+    const out = new Array(26);
+    for (let i = 0; i < 26; i++) {
+      const input = mod(26 - letterNum(wiring[i]), 26);
+      out[input] = numLetter(mod(26 - i, 26));
+    }
+    return out.join('');
+  }
+
+  function buildTypexRotor(wiring, steps, reversed, ringSetting, initialPosition) {
+    const w = reversed ? typexReverseWiring(wiring) : wiring;
+    const map = new Array(26), inverse = new Array(26);
+    for (let i = 0; i < 26; i++) { const b = letterNum(w[i]); map[i] = b; inverse[b] = i; }
+    const rs = ringSetting - 1;
+    const stepSet = new Set();
+    for (const ch of steps) stepSet.add(mod(letterNum(ch) - rs, 26));
+    return { map, inverse, steps: stepSet, pos: mod(letterNum(initialPosition) - rs, 26) };
+  }
+
+  // Typex's input plugboard is a full substitution rather than swapped
+  // pairs, and (per CyberChef, whose approach is followed here to stay
+  // cross-checkable) its wiring is read "backwards" relative to a rotor's -
+  // letter i's plugboard partner is the letter *negated* mod 26, i.e.
+  // 26-i's wiring entry - modelling Typex's current flowing through the
+  // input stage in the opposite rotational sense from Enigma's plugboard.
+  function typexPlugboardMaps(wiring) {
+    const map = new Array(26), inverse = new Array(26);
+    for (let i = 0; i < 26; i++) {
+      const b = mod(26 - letterNum(wiring[i]), 26);
+      map[i] = b;
+      inverse[b] = i;
+    }
+    return { map, inverse };
+  }
+
+  function buildTypexMachine(key) {
+    // key.rotors/ringSettings/initialPositions are LEFT TO RIGHT (matching
+    // the field labels); reverse once here so index 0-1 are the two static
+    // rotors nearest the plugboard and index 2 (fastest) .. 4 (slowest) are
+    // the ones that step - mirroring buildEnigmaMachine's own convention.
+    const builtLeftToRight = key.rotors.map((spec, i) =>
+      buildTypexRotor(spec.wiring, spec.steps, spec.reversed, key.ringSettings[i], key.initialPositions[i])
+    );
+    const rotors = builtLeftToRight.slice().reverse();
+    const reflector = new Array(26);
+    key.reflectorPairs.forEach(([a, b]) => { const an = letterNum(a), bn = letterNum(b); reflector[an] = bn; reflector[bn] = an; });
+    const { map: plugMap, inverse: plugInverse } = typexPlugboardMaps(key.plugboardWiring);
+
+    function stepRotors() {
+      const fast = rotors[2], mid = rotors[3];
+      fast.pos = mod(fast.pos + 1, 26);
+      // Same double-stepping anomaly as Enigma, just among the three
+      // rotors that step at all (indices 2-4) instead of all three rotors.
+      if (fast.steps.has(fast.pos) || mid.steps.has(mod(mid.pos + 1, 26))) {
+        mid.pos = mod(mid.pos + 1, 26);
+        if (mid.steps.has(mid.pos)) {
+          const slow = rotors[4];
+          slow.pos = mod(slow.pos + 1, 26);
+        }
+      }
+    }
+
+    function encodeChar(ch) {
+      stepRotors();
+      let c = letterNum(ch);
+      c = plugMap[c];
+      for (const r of rotors) c = mod(r.map[mod(c + r.pos, 26)] - r.pos, 26);
+      c = reflector[c];
+      for (let i = rotors.length - 1; i >= 0; i--) { const r = rotors[i]; c = mod(r.inverse[mod(c + r.pos, 26)] - r.pos, 26); }
+      c = plugInverse[c];
+      return numLetter(c);
+    }
+
+    // Report positions left-to-right too (reverse back), matching key.initialPositions.
+    return { encodeChar, getPositions: () => rotors.map((r) => r.pos).reverse() };
+  }
+
+  function typexProcess(text, key) {
+    const machine = buildTypexMachine(key);
+    return text.split('').map((ch) => machine.encodeChar(ch)).join('');
+  }
+
+  function parseTypexReflectorPairs(raw) {
+    const letters = onlyLetters(raw);
+    if (letters.length !== 26) throw new Error('Reflector wiring must be 13 space-separated letter pairs covering all 26 letters (e.g. AN BC FG IE KD LU MH OR TS VZ WQ XJ YP).');
+    const pairs = letters.match(/.{2}/g);
+    const seen = new Set();
+    for (const pair of pairs) {
+      const [a, b] = pair;
+      if (a === b || seen.has(a) || seen.has(b)) throw new Error(`Reflector wiring must connect each letter exactly once (problem near "${pair}").`);
+      seen.add(a); seen.add(b);
+    }
+    return pairs.map((p) => [p[0], p[1]]);
+  }
+
+  function randomTypexRotorSpec() {
+    const wiring = shuffled(ALPHABET.split('')).join('');
+    // Real Typex rotor casings reportedly held 5, 7, or 9 notches (vs.
+    // Enigma's single notch per rotor).
+    const stepCount = randChoice([5, 7, 9]);
+    const steps = shuffled(ALPHABET.split('')).slice(0, stepCount).join('');
+    return { wiring, steps };
+  }
+  function randomTypexReflectorPairs() {
+    const letters = shuffled(ALPHABET.split(''));
+    const pairs = [];
+    for (let i = 0; i < 26; i += 2) pairs.push([letters[i], letters[i + 1]]);
+    return pairs;
+  }
+
+  register({
+    id: 'typex',
+    label: 'Typex',
+    fields: [
+      {
+        name: 'rotors',
+        label: '5 rotors, left to right, one per line: 26-letter wiring optionally followed by <STEPPINGPOINTS (rotors 4 and 5 - the last two - are the static ones)',
+        type: 'textarea',
+        rows: 5,
+        placeholder: 'MCYLPQUVRXGSAOWNBJEZDTFKHI<BFHNQUW\nKHWENRCBISXJQGOFMAPVYZDLTU<BFHNQUW\nBYPDZMGIKQCUSATREHOJNLFWXV<BFHNQUW\nZANJCGDLVHIXOBRPMSWQUKFYET<BFHNQUW\nQXBGUTOVFCZPJIHSWERYNDAMLK<BFHNQUW',
+      },
+      { name: 'reversed', label: 'Rotors reversed, left to right (5 letters, Y/N, e.g. NNNYY)', type: 'text', placeholder: 'NNNYY' },
+      { name: 'ringSettings', label: 'Ring settings, left to right (1-26, e.g. 2-4-6-8-10)', type: 'text', placeholder: '2-4-6-8-10' },
+      { name: 'initialPositions', label: 'Initial rotor positions, left to right (e.g. CEGIK)', type: 'text', placeholder: 'CEGIK' },
+      { name: 'reflector', label: 'Reflector: 13 space-separated letter pairs covering A-Z', type: 'text', placeholder: 'AN BC FG IE KD LU MH OR TS VZ WQ XJ YP' },
+      { name: 'plugboard', label: 'Input plugboard: 26-letter substitution (A -> 1st letter, B -> 2nd, ...), or blank for none', type: 'text', placeholder: 'EHZTLCVKFRPQSYANBUIWOJXGMD' },
+    ],
+    randomKey() {
+      const rotors = Array.from({ length: 5 }, () => randomTypexRotorSpec());
+      const reversedFlags = Array.from({ length: 5 }, () => randChoice([true, false]));
+      rotors.forEach((r, i) => { r.reversed = reversedFlags[i]; });
+      const ringSettings = Array.from({ length: 5 }, () => randInt(1, 26));
+      const initialPositions = Array.from({ length: 5 }, () => randChoice(ALPHABET.split('')));
+      const reflectorPairs = randomTypexReflectorPairs();
+      const plugboardWiring = shuffled(ALPHABET.split('')).join('');
+      const key = { rotors, ringSettings, initialPositions, reflectorPairs, plugboardWiring };
+      const values = {
+        rotors: rotors.map((r) => `${r.wiring}<${r.steps}`).join('\n'),
+        reversed: reversedFlags.map((b) => (b ? 'Y' : 'N')).join(''),
+        ringSettings: ringSettings.join('-'),
+        initialPositions: initialPositions.join(''),
+        reflector: reflectorPairs.map((p) => p.join('')).join(' '),
+        plugboard: plugboardWiring,
+      };
+      return { key, values };
+    },
+    keyFromValues(values) {
+      const specLines = (values.rotors || '').split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+      if (specLines.length !== 5) throw new Error('Specify 5 rotors, one per line (each: 26-letter wiring, optionally <STEPPINGPOINTS).');
+      const rotors = specLines.map((spec, i) => {
+        const [wiringRaw, stepsRaw] = spec.split('<');
+        const wiring = onlyLetters(wiringRaw);
+        if (wiring.length !== 26 || new Set(wiring).size !== 26) throw new Error(`Rotor ${i + 1} wiring must contain exactly the 26 letters A-Z, each once.`);
+        const steps = onlyLetters(stepsRaw || '');
+        if (new Set(steps).size !== steps.length) throw new Error(`Rotor ${i + 1} stepping points must not repeat a letter.`);
+        return { wiring, steps };
+      });
+      const reversedStr = (values.reversed || '').trim().toUpperCase();
+      if (!/^[YN01]{5}$/.test(reversedStr)) throw new Error('Specify reversed flags for all 5 rotors as Y/N (e.g. NNNYY).');
+      reversedStr.split('').forEach((ch, i) => { rotors[i].reversed = (ch === 'Y' || ch === '1'); });
+      const ringSettings = values.ringSettings.split(/[-,\s]+/).filter(Boolean).map((v) => parseInt(v, 10));
+      if (ringSettings.length !== 5 || ringSettings.some((v) => !Number.isInteger(v) || v < 1 || v > 26)) throw new Error('Specify 5 ring settings 1-26 (e.g. 2-4-6-8-10).');
+      const initialPositions = onlyLetters(values.initialPositions).split('');
+      if (initialPositions.length !== 5) throw new Error('Specify 5 initial rotor positions (e.g. CEGIK).');
+      const reflectorPairs = parseTypexReflectorPairs(values.reflector);
+      const plugRaw = onlyLetters(values.plugboard);
+      const plugboardWiring = plugRaw ? plugRaw : ALPHABET;
+      if (plugboardWiring.length !== 26 || new Set(plugboardWiring).size !== 26) throw new Error('Input plugboard must be blank, or exactly the 26 letters A-Z each once.');
+      return { rotors, ringSettings, initialPositions, reflectorPairs, plugboardWiring };
+    },
+    keyInfo(key) {
+      const rotorsStr = key.rotors.map((r) => `${r.wiring}<${r.steps}${r.reversed ? '(rev)' : ''}`).join('|');
+      return `rotors=${rotorsStr} rings=${key.ringSettings.join('-')} start=${key.initialPositions.join('')}` +
+        ` reflector=${key.reflectorPairs.map((p) => p.join('')).join(' ')} plugboard=${key.plugboardWiring}`;
+    },
+    encrypt(pt, key) { return typexProcess(pt, key); },
+    decrypt(ct, key) { return typexProcess(ct, key); }, // self-reciprocal given identical settings
+  });
+
+  // ---------------------------------------------------------------------
   // Solitaire / Pontifex (Bruce Schneier). A 54-card deck (52 cards + 2
   // distinguishable jokers) generates a keystream: move joker A down 1 card,
   // move joker B down 2, triple-cut around the jokers, count-cut by the
@@ -2704,6 +3194,252 @@
   });
 
   // ===========================================================================
+  // Control / Other: an intentionally diverse "none of the above" bucket for
+  // model-10's classifier (see kryptos-classifier/model-10/plans/
+  // other_class_plan.html). These three ciphers aren't meant to represent any
+  // one "real" historical scheme - they exist so the classifier's training
+  // data includes a broad, internally varied region of statistically
+  // unfamiliar ciphertext, instead of only ever choosing among the other 27
+  // well-defined families above. Each is built from a keystream/substitution
+  // primitive - a numeric recurrence, pure positional arithmetic, a seeded
+  // PRNG - that no other cipher in this file uses, specifically so this
+  // class doesn't duplicate an existing label's actual statistics. All three
+  // are genuine invertible ciphers (decrypt() exactly undoes encrypt() given
+  // the same key), unlike literal random noise, which cannot be decrypted at
+  // all.
+  // ===========================================================================
+
+  // --- Control/Other: Beat Cipher --------------------------------------------
+  // Two independent numeric "gears" of coprime lengths p1 (17/19/23) and p2
+  // (29/31/37/41/43/47), each a random sequence of digits 0-25. The
+  // letter-wise keystream is their sum mod 26, each gear read at its own
+  // (different) period - like two meshing gears of different tooth counts.
+  // p1 and p2 are always drawn from disjoint prime sets, so their product
+  // (>= 17*29 = 493) exceeds this project's longest generated message
+  // (408 letters) - the combined pattern never completes even one full cycle
+  // within a single row, unlike a repeating-keyword polyalphabetic cipher.
+  // The keystream is sourced from arithmetic, not English text, a card
+  // shuffle, or a spliced disk, the way every other keyed cipher here is.
+  // ---------------------------------------------------------------------
+  const BEAT_GEAR1_PRIMES = [17, 19, 23];
+  const BEAT_GEAR2_PRIMES = [29, 31, 37, 41, 43, 47];
+  function beatKeystream(n, gear1, gear2) {
+    return mod(gear1[n % gear1.length] + gear2[n % gear2.length], 26);
+  }
+  register({
+    id: 'control_other_beat',
+    label: 'Control/Other: Beat Cipher',
+    fields: [
+      { name: 'gear1', label: 'Gear 1 (dot-separated digits 0-25)', type: 'text', placeholder: 'e.g. 3.11.4.22.9' },
+      { name: 'gear2', label: 'Gear 2 (dot-separated digits 0-25)', type: 'text', placeholder: 'e.g. 1.14.20.7.18.5.9' },
+    ],
+    randomKey() {
+      const p1 = randChoice(BEAT_GEAR1_PRIMES);
+      const p2 = randChoice(BEAT_GEAR2_PRIMES);
+      const gear1 = Array.from({ length: p1 }, () => randInt(0, 25));
+      const gear2 = Array.from({ length: p2 }, () => randInt(0, 25));
+      return { key: { gear1, gear2 }, values: { gear1: gear1.join('.'), gear2: gear2.join('.') } };
+    },
+    keyFromValues(values) {
+      const parseGear = (raw, name) => {
+        const nums = String(raw || '').split(/[.,\s]+/).filter(Boolean).map((s) => parseInt(s, 10));
+        if (nums.length < 2 || nums.some((v) => !Number.isInteger(v) || v < 0 || v > 25)) {
+          throw new Error(`${name} must be at least 2 dot-separated integers, each 0-25.`);
+        }
+        return nums;
+      };
+      return { gear1: parseGear(values.gear1, 'Gear 1'), gear2: parseGear(values.gear2, 'Gear 2') };
+    },
+    keyInfo(key) { return `gear1=${key.gear1.join('.')} gear2=${key.gear2.join('.')}`; },
+    encrypt(pt, key) {
+      let out = '';
+      for (let n = 0; n < pt.length; n++) {
+        out += numLetter(letterNum(pt[n]) + beatKeystream(n, key.gear1, key.gear2));
+      }
+      return out;
+    },
+    decrypt(ct, key) {
+      let out = '';
+      for (let n = 0; n < ct.length; n++) {
+        out += numLetter(letterNum(ct[n]) - beatKeystream(n, key.gear1, key.gear2));
+      }
+      return out;
+    },
+  });
+
+  // --- Control/Other: Progressive Step Substitution --------------------------
+  // A fixed keyed monoalphabetic substitution (built exactly like Simple
+  // Substitution's table), plus a second, *positional* shift layered on top
+  // that advances by a fixed step every `block` letters - a staircase, not a
+  // repeating keyword and not content-driven. The shift is a pure function
+  // of letter position, so - unlike an autokey or running-key mechanism - it
+  // never varies with, or leaks information about, the plaintext itself.
+  // ---------------------------------------------------------------------
+  function progressiveShift(n, block, step, start) {
+    return mod(start + step * Math.floor(n / block), 26);
+  }
+  register({
+    id: 'control_other_progressive',
+    label: 'Control/Other: Progressive Step Substitution',
+    fields: [
+      { name: 'keyword', label: 'Keyword (builds the base substitution alphabet)', type: 'text', placeholder: 'e.g. SHADOW' },
+      { name: 'block', label: 'Block size (letters per step)', type: 'number', min: 2, max: 30 },
+      { name: 'step', label: 'Step (shift added every block; -12 to 12, not 0)', type: 'number', min: -12, max: 12 },
+      { name: 'start', label: 'Starting shift (0-25)', type: 'number', min: 0, max: 25 },
+    ],
+    randomKey() {
+      const keyword = pickDictionaryWord(5, 9);
+      const block = randInt(3, 15);
+      const step = randChoice([-11, -9, -7, -5, -3, -2, -1, 1, 2, 3, 5, 7, 9, 11]);
+      const start = randInt(0, 25);
+      return { key: { keyword, block, step, start }, values: { keyword, block: String(block), step: String(step), start: String(start) } };
+    },
+    keyFromValues(values) {
+      const keyword = onlyLetters(values.keyword);
+      validateLength(keyword, 'Keyword');
+      const block = parseInt(values.block, 10);
+      const step = parseInt(values.step, 10);
+      const start = parseInt(values.start, 10);
+      if (!Number.isInteger(block) || block < 2 || block > 30) throw new Error('Block size must be an integer from 2 to 30.');
+      if (!Number.isInteger(step) || step === 0 || step < -12 || step > 12) throw new Error('Step must be a nonzero integer from -12 to 12.');
+      if (!Number.isInteger(start) || start < 0 || start > 25) throw new Error('Starting shift must be an integer from 0 to 25.');
+      return { keyword, block, step, start };
+    },
+    keyInfo(key) { return `keyword=${key.keyword} block=${key.block} step=${key.step} start=${key.start}`; },
+    encrypt(pt, key) {
+      const sub = keyedAlphabet26(key.keyword).split('');
+      let out = '';
+      for (let n = 0; n < pt.length; n++) {
+        const shift = progressiveShift(n, key.block, key.step, key.start);
+        out += sub[mod(letterNum(pt[n]) + shift, 26)];
+      }
+      return out;
+    },
+    decrypt(ct, key) {
+      const sub = keyedAlphabet26(key.keyword).split('');
+      const inv = new Array(26);
+      sub.forEach((ch, i) => { inv[letterNum(ch)] = i; });
+      let out = '';
+      for (let n = 0; n < ct.length; n++) {
+        const shift = progressiveShift(n, key.block, key.step, key.start);
+        out += numLetter(inv[letterNum(ct[n])] - shift);
+      }
+      return out;
+    },
+  });
+
+  // --- Control/Other: Seeded Noise Cipher -------------------------------------
+  // A per-letter keystream drawn from a seeded PRNG (mulberry32, already used
+  // elsewhere in this file for homophonic code tables) instead of any
+  // structured recurrence - the same seed regenerates the identical
+  // keystream for decryption, so this is a genuine, invertible cipher, but
+  // its statistical fingerprint is deliberately as close to structureless
+  // noise as a reproducible mechanism can get: no period is ever completed
+  // within a message this short. Anchors the extreme, "no discernible
+  // structure at all" end of the Control/Other class.
+  // ---------------------------------------------------------------------
+  register({
+    id: 'control_other_noise',
+    label: 'Control/Other: Seeded Noise Cipher',
+    fields: [
+      { name: 'seed', label: 'PRNG seed (positive integer)', type: 'number', min: 1, max: 2147483646 },
+    ],
+    randomKey() {
+      const seed = randInt(1, 2147483646);
+      return { key: { seed }, values: { seed: String(seed) } };
+    },
+    keyFromValues(values) {
+      const seed = parseInt(values.seed, 10);
+      if (!Number.isInteger(seed) || seed < 1) throw new Error('PRNG seed must be a positive integer.');
+      return { seed };
+    },
+    keyInfo(key) { return `seed=${key.seed}`; },
+    encrypt(pt, key) {
+      const rng = mulberry32(key.seed);
+      let out = '';
+      for (const ch of pt) { out += numLetter(letterNum(ch) + Math.floor(rng() * 26)); }
+      return out;
+    },
+    decrypt(ct, key) {
+      const rng = mulberry32(key.seed);
+      let out = '';
+      for (const ch of ct) { out += numLetter(letterNum(ch) - Math.floor(rng() * 26)); }
+      return out;
+    },
+  });
+
+  // --- Control/Other: Parity-Class Substitution -------------------------------
+  // Two independently-keyed monoalphabetic tables; which one applies at
+  // position n is chosen by the parity of popcount(n) - the Thue-Morse
+  // sequence, the standard example of a deterministic sequence that never
+  // settles into ANY repeating period, however long, while still being
+  // exactly reproducible from the position alone. Added after model-10's
+  // first Control/Other training run (see model-10/README.md, round 4)
+  // found that the Beat Cipher and Seeded Noise Cipher above - both
+  // *dynamically evolving* keystreams, deliberately built to look
+  // "constantly scrambling" - collapsed almost entirely into the
+  // Chaocipher/Solitaire family in the trained classifier (1.5%/1.8%
+  // recall), rather than forming their own recognizable class: a real
+  // cipher that mixes well is, by design, supposed to look statistically
+  // close to noise, and Chaocipher/Solitaire already occupy that region.
+  // This mechanism (like Progressive Step Substitution, which *did* survive
+  // that round at 95% recall) has no evolving state at all - just a fixed,
+  // deterministic switch between two static tables - deliberately staying
+  // in the same "no per-letter scrambling" family as the one sub-recipe
+  // that worked. control_other_beat and control_other_noise remain
+  // registered (they're genuine, correct, invertible ciphers, worth keeping
+  // for manual experimentation) but are no longer part of the CSVs
+  // model-10 trains its Control/Other class on.
+  // ---------------------------------------------------------------------
+  function popcountParity(n) {
+    let x = n, bits = 0;
+    while (x > 0) { bits ^= (x & 1); x >>= 1; }
+    return bits;
+  }
+  register({
+    id: 'control_other_parity',
+    label: 'Control/Other: Parity-Class Substitution',
+    fields: [
+      { name: 'keywordA', label: 'Keyword A (table used when popcount(position) is even)', type: 'text', placeholder: 'e.g. GRANITE' },
+      { name: 'keywordB', label: 'Keyword B (table used when popcount(position) is odd)', type: 'text', placeholder: 'e.g. VELVET' },
+    ],
+    randomKey() {
+      const words = pickDistinctDictionaryWords(2, 5, 9);
+      return { key: { keywordA: words[0], keywordB: words[1] }, values: { keywordA: words[0], keywordB: words[1] } };
+    },
+    keyFromValues(values) {
+      const keywordA = onlyLetters(values.keywordA);
+      const keywordB = onlyLetters(values.keywordB);
+      validateLength(keywordA, 'Keyword A');
+      validateLength(keywordB, 'Keyword B');
+      return { keywordA, keywordB };
+    },
+    keyInfo(key) { return `keywordA=${key.keywordA} keywordB=${key.keywordB}`; },
+    encrypt(pt, key) {
+      const tableA = keyedAlphabet26(key.keywordA).split('');
+      const tableB = keyedAlphabet26(key.keywordB).split('');
+      let out = '';
+      for (let n = 0; n < pt.length; n++) {
+        const table = popcountParity(n) === 0 ? tableA : tableB;
+        out += table[letterNum(pt[n])];
+      }
+      return out;
+    },
+    decrypt(ct, key) {
+      const tableA = keyedAlphabet26(key.keywordA).split('');
+      const tableB = keyedAlphabet26(key.keywordB).split('');
+      const invA = new Array(26); tableA.forEach((ch, i) => { invA[letterNum(ch)] = i; });
+      const invB = new Array(26); tableB.forEach((ch, i) => { invB[letterNum(ch)] = i; });
+      let out = '';
+      for (let n = 0; n < ct.length; n++) {
+        const inv = popcountParity(n) === 0 ? invA : invB;
+        out += numLetter(inv[letterNum(ct[n])]);
+      }
+      return out;
+    },
+  });
+
+  // ===========================================================================
   // Internal helpers re-exported for the Visualizer (js/visualizer.js), so it
   // can reconstruct exactly the same tables / grids / permutations that
   // encrypt()/decrypt() use, instead of re-implementing (and risking drift
@@ -2789,5 +3525,16 @@
     ROTOR_NOTCH,
     REFLECTOR_WIRING,
     buildEnigmaMachine,
+    typexReverseWiring,
+    buildTypexRotor,
+    typexPlugboardMaps,
+    buildTypexMachine,
+    parseTypexReflectorPairs,
+    transcendentalKeyStream,
+    lcgKeyStream,
+    laggedFibonacciProcess,
+    rule30InitialRow,
+    rule30Step,
+    rule30KeyStream,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
