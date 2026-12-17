@@ -17,6 +17,7 @@ load('js/data/dictionary_data.js');
 load('js/data/corpora_data.js');
 load('js/data/transcendental_digits.js');
 load('js/ciphers.js');
+load('js/ciphers_variants.js');
 load('js/generator.js');
 
 const { CIPHERS, onlyLetters } = global.CipherLib;
@@ -1064,6 +1065,205 @@ console.log(`\nRound-trip + keyFromValues checks done. ${checks} checks, ${failu
 }
 
 // --- ADFGX / ADFGVX / Bifid / Trifid / Myszkowski / Porta / Autokey / Running key / Scytale / Double columnar / Homophonic / Simple substitution round-trip already covered above generically ---
+
+// ---------------------------------------------------------------------
+// Solitaire / Chaocipher variant family (js/ciphers_variants.js). Most of
+// these are new designs with no external reference, so - as for the four
+// Chaocipher variants above - they're tied back to ciphers that are
+// verified: the generic machines with every option at its default must be
+// Solitaire / Chaocipher / Double Splice exactly, and every key that makes
+// a variant collapse onto a verified cipher must reproduce it exactly.
+// LC4 has a real published vector.
+// ---------------------------------------------------------------------
+function letterNumT(ch) { return ch.charCodeAt(0) - 65; }
+function numLetterT(n) { return String.fromCharCode(65 + (((n % 26) + 26) % 26)); }
+{
+  const CL = global.CipherLib;
+  const { solMachine, chaoMachine } = CL.variantMachines;
+  const G = global.CipherGenerator;
+  const variantIds = Object.keys(CIPHERS).filter((id) => CIPHERS[id].group);
+  assertEq(variantIds.length, 44, 'variant family: 44 cipher types registered');
+  const PT = 'BETWEENSUBTLESHADINGANDTHEABSENCEOFLIGHTLIESTHENUANCEOFIQLUSION';
+  const realPts = [PT];
+  for (let r = 0; r < 12; r++) realPts.push(G.pickPlaintextSequence(CL.randInt(60, 300)).words.join(''));
+  const chaoKey = () => { const k = CIPHERS.chaocipher.randomKey().key; return { left: k.leftAlphabet, right: k.rightAlphabet, gen: k }; };
+
+  // --- LC4: the encryption example in Kaminsky's paper (Appendix A): key,
+  // nonce "solwbf", message "im_about_to_put_the_hammer_down" followed by
+  // the signature "#rubberduck" (no header). ---
+  {
+    const key = CIPHERS.lc4_elsiefour.keyFromValues({ state: 'xv7ydq#opaj_39rzut8b45wcsgehmiknf26l', nonce: 'solwbf' });
+    const msg = CIPHERS.lc4_elsiefour.normalizeText('im_about_to_put_the_hammer_down#rubberduck');
+    const ct = CIPHERS.lc4_elsiefour.encrypt(msg, key);
+    assertEq(ct, 'I2ZQPILR2YQGPTLTRZX2_9FZLMBO3Y8_9PYSSX8NF2', 'LC4: Kaminsky\'s published encryption example');
+    assertEq(CIPHERS.lc4_elsiefour.decrypt(ct, key), msg, 'LC4: decrypts the published example');
+    let threw = false;
+    try { CIPHERS.lc4_elsiefour.keyFromValues({ state: 'xv7ydq#opaj_39rzut8b45wcsgehmiknf26', nonce: '' }); } catch (e) { threw = true; }
+    assertTrue(threw, 'LC4: rejects a 35-symbol state');
+  }
+
+  // --- generic machines at their defaults = the verified ciphers ---
+  {
+    const sol = solMachine({});
+    const solEncrypt = (pt, pass) => {
+      const deck = sol.keyDeck(pass);
+      return pt.split('').map((ch) => numLetterT(letterNumT(ch) + sol.next(deck, null))).join('');
+    };
+    let bad = 0;
+    for (const pt of realPts) {
+      const pass = CIPHERS.solitaire.randomKey().key.passphrase;
+      if (solEncrypt(pt, pass) !== CIPHERS.solitaire.encrypt(pt, { passphrase: pass })) bad++;
+    }
+    assertEq(bad, 0, 'solMachine({}) = Solitaire (Pontifex) on every test message');
+    assertEq(solEncrypt('SOLITAIREX', 'CRYPTONOMICON'), 'KIRAKSFJAN', 'solMachine({}) reproduces Schneier\'s Sample 3');
+
+    let badChao = 0, badDouble = 0;
+    for (const pt of realPts) {
+      const k = chaoKey();
+      if (chaoMachine({}).run(pt, k, false) !== CIPHERS.chaocipher.encrypt(pt, k.gen)) badChao++;
+      if (chaoMachine({ reps: () => 2 }).run(pt, k, false) !== CIPHERS.chaocipher_double_splice.encrypt(pt, k.gen)) badDouble++;
+    }
+    assertEq(badChao, 0, 'chaoMachine({}) = Chaocipher on every test message');
+    assertEq(badDouble, 0, 'chaoMachine({reps: 2}) = Chaocipher: Double Splice on every test message');
+  }
+
+  // --- keys that collapse a variant onto a verified cipher ---
+  {
+    const same = (label, fn) => {
+      let bad = 0;
+      for (const pt of realPts) if (!fn(pt)) bad++;
+      assertEq(bad, 0, label);
+    };
+    const E = (id, pt, key) => CIPHERS[id].encrypt(pt, key);
+    same('Keyed Splice Count 1 = Chaocipher', (pt) => { const k = chaoKey(); return E('chaocipher_keyed_splices', pt, { left: k.left, right: k.right, splices: [1] }) === E('chaocipher', pt, k.gen); });
+    same('Keyed Splice Count 2 = Double Splice', (pt) => { const k = chaoKey(); return E('chaocipher_keyed_splices', pt, { left: k.left, right: k.right, splices: [2] }) === E('chaocipher_double_splice', pt, k.gen); });
+    same('Keyed Splice Count 3 = Triple Splice', (pt) => { const k = chaoKey(); return E('chaocipher_keyed_splices', pt, { left: k.left, right: k.right, splices: [3] }) === E('chaocipher_triple_splice', pt, k); });
+    same('Keyed Splice Count 1-2 = Alternating Single/Double', (pt) => { const k = chaoKey(); return E('chaocipher_keyed_splices', pt, { left: k.left, right: k.right, splices: [1, 2] }) === E('chaocipher_alternating_splice', pt, k); });
+    same('Double Splice, Moved Cut with cut 13 = Double Splice', (pt) => { const k = chaoKey(); return E('chaocipher_double_splice_cut', pt, { left: k.left, right: k.right, cut: 13 }) === E('chaocipher_double_splice', pt, k.gen); });
+    same('Offset Reading Window with offset 0 = Chaocipher', (pt) => { const k = chaoKey(); return E('chaocipher_reading_offset', pt, { left: k.left, right: k.right, read: 0 }) === E('chaocipher', pt, k.gen); });
+    same('Keyed Rotation with keyword A = Chaocipher', (pt) => { const k = chaoKey(); return E('chaocipher_keyed_rotation', pt, { left: k.left, right: k.right, rot: [0], rotWord: 'A' }) === E('chaocipher', pt, k.gen); });
+    same('Periodic Reset longer than the message = Chaocipher', (pt) => { const k = chaoKey(); return E('chaocipher_periodic_reset', pt, { left: k.left, right: k.right, period: 1000 }) === E('chaocipher', pt, k.gen); });
+    same('Vigenere Then Double Splice with keyword A = Double Splice', (pt) => { const k = chaoKey(); return E('chaocipher_vigenere_pre', pt, { left: k.left, right: k.right, keyword: 'A' }) === E('chaocipher_double_splice', pt, k.gen); });
+    same('Double Splice Then Vigenere with keyword A = Double Splice', (pt) => { const k = chaoKey(); return E('chaocipher_vigenere_post', pt, { left: k.left, right: k.right, keyword: 'A' }) === E('chaocipher_double_splice', pt, k.gen); });
+    same('Vigenere Then Double Splice = Double Splice(Vigenere(P))', (pt) => { const k = chaoKey(); return E('chaocipher_vigenere_pre', pt, { left: k.left, right: k.right, keyword: 'KRYPTOS' }) === E('chaocipher_double_splice', E('vigenere', pt, { keyword: 'KRYPTOS' }), k.gen); });
+    same('Double Splice Then Vigenere = Vigenere(Double Splice(P))', (pt) => { const k = chaoKey(); return E('chaocipher_vigenere_post', pt, { left: k.left, right: k.right, keyword: 'KRYPTOS' }) === E('vigenere', E('chaocipher_double_splice', pt, k.gen), { keyword: 'KRYPTOS' }); });
+    same('Double Splice Plus Position = Double Splice shifted by position', (pt) => {
+      const k = chaoKey();
+      const ds = E('chaocipher_double_splice', pt, k.gen).split('').map((ch, t) => numLetterT(letterNumT(ch) + t)).join('');
+      return E('chaocipher_progressive_post', pt, { left: k.left, right: k.right }) === ds;
+    });
+    same('Two Machines in Series = Chaocipher(Chaocipher(P, key 1), key 2)', (pt) => {
+      const a = chaoKey(), b = chaoKey();
+      return E('chaocipher_cascade', pt, { k1: { left: a.left, right: a.right }, k2: { left: b.left, right: b.right } }) === E('chaocipher', E('chaocipher', pt, a.gen), b.gen);
+    });
+    same('Mirdek: No IV = Mirdek with the passphrase\'s keyed alphabet as IV, IV dropped', (pt) => {
+      const pass = CIPHERS.mirdek.randomKey().key.passphrase;
+      const iv = CL.keyedAlphabet26(pass).slice(0, 25);
+      return E('mirdek_no_iv', pt, { passphrase: pass }) === E('mirdek', pt, { iv, passphrase: pass }).slice(25);
+    });
+    same('Solitaire: Subtractive Combination = Solitaire decryption', (pt) => { const p = CIPHERS.solitaire.randomKey().key.passphrase; return E('solitaire_variant_beaufort', pt, { passphrase: p }) === CIPHERS.solitaire.decrypt(pt, { passphrase: p }); });
+    same('Solitaire: Beaufort Combination is self-reciprocal', (pt) => { const k = { passphrase: CIPHERS.solitaire.randomKey().key.passphrase }; return E('solitaire_beaufort', E('solitaire_beaufort', pt, k), k) === pt; });
+    same('Solitaire: Beaufort Combination = −(P − K)', (pt) => {
+      const k = { passphrase: CIPHERS.solitaire.randomKey().key.passphrase };
+      const neg = E('solitaire_variant_beaufort', pt, k).split('').map((ch) => numLetterT(-letterNumT(ch))).join('');
+      return E('solitaire_beaufort', pt, k) === neg;
+    });
+  }
+
+  // --- hand-worked vectors ---
+  {
+    // Enigma rotor I's wiring, start 0, on AAA: s=0: W[A]=E -> E; s=1: W[B]=K
+    // (10) - 1 = J; s=2: W[C]=M (12) - 2 = K.
+    const rotorKey = { wiring: 'EKMFLGDQVZNTOWYHXUSPAIBRCJ', start: 0 };
+    assertEq(CIPHERS.single_rotor.encrypt('AAA', rotorKey), 'EJK', 'Single Stepping Rotor: hand-worked vector (rotor I wiring, AAA -> EJK)');
+    assertEq(CIPHERS.single_rotor.decrypt('EJK', rotorKey), 'AAA', 'Single Stepping Rotor: decrypts the hand-worked vector');
+    // Straight outer ring and disk, steps 2,5 from offset 3: offsets 3, 5, 10, 12.
+    const kryKey = { outer: CL.ALPHABET, inner: CL.ALPHABET, steps: [2, 5], start: 3 };
+    assertEq(CIPHERS.kryha.encrypt('AAAA', kryKey), 'DFKM', 'Kryha Stepping Disk: hand-worked vector (offsets 3, 5, 10, 12)');
+    // OFB with plaintext all A: the ciphertext is the keystream, and each
+    // keystream letter is the machine's encipherment of the previous one.
+    const k = { left: 'XLEMFHIWOVNYRUDQCJPASGBTKZ', right: 'SGLBIZHJMFTRXAVKNQPDWYCUOE', seed: 'K' };
+    const ks = CIPHERS.chaocipher_ofb_keystream.encrypt('AAAAAAAAAA', k);
+    const m = chaoMachine({ reps: () => 2 }).start(k, null);
+    let x = 'K', expect = '';
+    for (let t = 0; t < 10; t++) { x = m.step(x, false); expect += x; }
+    assertEq(ks, expect, 'Output-Feedback Keystream: keystream = Double Splice run on its own output');
+    // Spritz's w must be coprime to 26.
+    for (const w of ['13', '2', '0', '26']) {
+      let threw = false;
+      try { CIPHERS.spritz_26.keyFromValues({ passphrase: 'KEY', w }); } catch (e) { threw = true; }
+      assertTrue(threw, `Spritz on 26 Letters rejects w=${w}`);
+    }
+  }
+
+  // --- every variant: trace() = encrypt(), samples parse, key checks ---
+  for (const id of variantIds) {
+    const def = CIPHERS[id];
+    let bad = 0;
+    for (const pt of realPts.slice(0, 6)) {
+      const { key } = def.randomKey({ ptLength: pt.length });
+      const tr = def.trace(pt, key);
+      const fromTrace = tr.steps.map((s) => s.ctChar).join('');
+      if (fromTrace !== def.encrypt(pt, key) || tr.steps.length !== pt.length) bad++;
+    }
+    assertEq(bad, 0, `${id}: trace() agrees with encrypt() letter for letter`);
+    assertTrue(typeof def.hint === 'string' && def.hint.length > 40, `${id}: has a manual-mode hint`);
+    assertTrue(def.sample && def.sample.values, `${id}: has a visualizer sample`);
+    try {
+      const key = def.keyFromValues(def.sample.values);
+      const pt = (def.normalizeText || onlyLetters)(def.sample.pt || PT);
+      assertEq(def.decrypt(def.encrypt(pt, key), key), pt, `${id}: sample key round-trips`);
+    } catch (e) { failures++; checks++; console.log(`FAIL: ${id} sample key: ${e.message}`); }
+    // keyInfo keeps the model-13 data's format (its first field).
+    const info = def.keyInfo(def.randomKey().key);
+    assertTrue(/^(passphrase|left|left1|state|outer|wiring)=/.test(info), `${id}: keyInfo format (${info.slice(0, 30)}...)`);
+  }
+  {
+    // A few rejections of malformed manual keys.
+    const rejects = [
+      ['chaocipher_triple_splice', { leftAlphabet: 'ABC', rightAlphabet: CL.ALPHABET }],
+      ['chaocipher_keyed_splices', { leftAlphabet: CL.ALPHABET, rightAlphabet: CL.ALPHABET, splices: '1-0-2' }],
+      ['chaocipher_periodic_reset', { leftAlphabet: CL.ALPHABET, rightAlphabet: CL.ALPHABET, period: '0' }],
+      ['chaocipher_double_splice_cut', { leftAlphabet: CL.ALPHABET, rightAlphabet: CL.ALPHABET, cutPosition: '25' }],
+      ['chaocipher_ofb_keystream', { leftAlphabet: CL.ALPHABET, rightAlphabet: CL.ALPHABET, seed: 'AB' }],
+      ['solitaire_half_deck', { passphrase: '123' }],
+      ['kryha', { outer: CL.ALPHABET, inner: CL.ALPHABET, steps: '3-x-1', start: '0' }],
+      ['single_rotor', { wiring: CL.ALPHABET, start: '26' }],
+    ];
+    for (const [id, values] of rejects) {
+      let threw = false;
+      try { CIPHERS[id].keyFromValues(values); } catch (e) { threw = true; }
+      assertTrue(threw, `${id}: rejects a malformed key ${JSON.stringify(values)}`);
+    }
+  }
+
+  // --- the generator, end to end, over every variant (as Bulk Generate
+  // runs it, with the length range the classifier data used) ---
+  asyncTest((done) => {
+    G.generateBulkAsync({
+      cipherIds: variantIds,
+      lengthSpec: { min: 60, max: 408 },
+      quantity: 4,
+      isCancelled: () => false,
+      onCipherDone: (cipherId, results, skipped) => {
+        assertEq(results.length, 4, `generateBulkAsync: ${cipherId} produced 4 rows`);
+        assertEq(skipped, 0, `generateBulkAsync: ${cipherId} skipped none`);
+        results.forEach((r) => {
+          assertTrue(r.ciphertext.length >= 60 && r.ciphertext.length <= 408 && r.ciphertext.length === r.plaintextNoSpaces.length,
+            `generateBulkAsync: ${cipherId} ciphertext length ${r.ciphertext.length} in [60, 408] and equal to the plaintext's`);
+          assertEq(r.cipherLabel, CIPHERS[cipherId].label, `generateBulkAsync: ${cipherId} row label`);
+        });
+      },
+      onAllDone: (byType) => {
+        assertEq(byType.length, variantIds.length, 'generateBulkAsync: every variant type ran');
+        const csv = G.resultsToCsv(byType.reduce((acc, t) => acc.concat(t.results), []));
+        assertEq(csv.split('\r\n').length, 1 + 4 * variantIds.length, 'resultsToCsv: one header plus one line per variant row');
+        done();
+      },
+      onError: (e, id) => { failures++; checks++; console.log(`FAIL: generateBulkAsync ${id}: ${e.message}`); },
+    });
+  });
+}
 
 runAsyncTests(asyncTests, () => {
   console.log(`\n=== TOTAL: ${checks} checks, ${failures} failures ===`);

@@ -12,7 +12,8 @@ is embedded directly into the page via `js/data/*.js`.
 
 ## Features
 
-- **51 cipher types**: simple substitution, homophonic substitution,
+- **95 cipher types**: the 51 below, plus 44 **Solitaire / Chaocipher
+  variants and relatives** (listed after them). The 51: simple substitution, homophonic substitution,
   **Chaocipher** (plus four Chaocipher-like variants: **Single Wheel**,
   **Symmetric Wheels**, **Adjustable Cut Point**, **Double Splice** - see
   below), **Move-to-Front substitution**, **Move-to-Back substitution**,
@@ -214,6 +215,50 @@ is embedded directly into the page via `js/data/*.js`.
     (giving 8x42), inscribed into a 14x24 grid, then rotated 90° clockwise
     again (giving 24x14) — verified letter-for-letter against the real K3
     plaintext and ciphertext (see "Notes on cipher fidelity" below).
+  - **Solitaire / Chaocipher variants and relatives** (44 types, in
+    `js/ciphers_variants.js`; their dropdown labels, key fields and CSV
+    "key information" strings match the training data of the classifier
+    project they were built for). Each has its own hint text in the UI.
+    - *Solitaire family (18):* Beaufort Combination, Subtractive
+      Combination, Joker Moves 2 and 3, Joker Moves Swapped, No Count Cut,
+      No Triple Cut, Double Count Cut, Top Card Output, Count Up From
+      Bottom, Jokers Not Skipped, 26-Card Deck, One Joker, Card Rank
+      Keystream, Two-Card Sum, Plaintext Feedback, Ciphertext Feedback (each
+      a one-rule change to Solitaire: how the keystream is combined, which
+      deck operations run, how the output card is read, the deck's size, or
+      feeding plaintext/ciphertext back into the deck), plus Deck
+      Substitution (a 28-card deck of A-Z plus two jokers is mixed by one
+      Solitaire round before every letter, and the ciphertext is the card
+      just below the plaintext letter's card) and Mirdek: No IV (the setup
+      uses the first 25 letters of the passphrase's keyed alphabet instead
+      of a random IV, and nothing is prepended, so ciphertext and plaintext
+      are the same length). All are keyed by a passphrase.
+    - *Chaocipher family (21):* Triple Splice, Double Splice with a Moved
+      Cut, Ciphertext Wheel Only, Plaintext Wheel Only, Swapped Disk Rules,
+      Counter Step, Two Extra Steps, Shifted Extraction, Reverse Splice,
+      Alternating Single/Double, Plaintext-Driven Splices, Keyed Splice
+      Count, Keyed Rotation, Offset Reading Window, Periodic Reset,
+      Move-to-Front Disks (each a one-rule change to Byrne's machine: which
+      disk is permuted, how many splices each letter gets and what decides
+      that, the rotation, extraction or reinsertion positions, where the
+      ciphertext letter is read, a periodic reset, or a move-to-front step
+      in place of the splice), plus five compositions: Two Machines in
+      Series, Vigenère Then Double Splice, Double Splice Then Vigenère,
+      Double Splice Plus Position (a progressive Caesar shift on top), and
+      Output-Feedback Keystream (the machine enciphers its own previous
+      output from a keyed seed letter, and that stream is added to the
+      plaintext). All are keyed by the two disk alphabets (two pairs for
+      Two Machines in Series), plus a keyword, number or short list where
+      the variant needs one.
+    - *Related machines (5):* RC4 on 26 Letters and Spritz on 26 Letters
+      (the stream ciphers' state shrunk to a permutation of 0-25, keyed by a
+      passphrase, plus Spritz's odd step w; keystream added mod 26),
+      ElsieFour (LC4, Alan Kaminsky's 6x6 hand cipher on the 36 symbols
+      `#_23456789A-Z`, keyed by a state grid plus a nonce; its ciphertext
+      can contain digits, `#` and `_`), Kryha Stepping Disk (a keyed
+      plaintext ring over a mixed cipher disk that turns by a repeating,
+      irregular step sequence), and Single Stepping Rotor (a Hebern-style
+      one-rotor machine that steps once per letter).
 - **Manual encrypt/decrypt mode**: pick a cipher, fill in (or randomize) its
   key, type plaintext or ciphertext, run it.
 - **Generation mode**: pick a target *ciphertext* length (default 97,
@@ -291,7 +336,18 @@ is embedded directly into the page via `js/data/*.js`.
   as two aligned rows (fixed plain A-Z on top, current cipher image below),
   redrawn on every hover to that letter's exact table state, with the
   plaintext letter's column and its confusion-keyword swap partner's column
-  both picked out.
+  both picked out. All 44 Solitaire/Chaocipher variants and relatives have
+  their own views, each built from a step-by-step trace of the same code
+  `encrypt()` runs: the Chaocipher variants draw both disks at that letter,
+  plus strips of the disks after the letter's permutation, with the moved
+  letters marked (and the keyword strip, or both machines, for the
+  compositions); the Solitaire variants draw the card tiles with every
+  joker move and cut listed (plus the feedback cut for the two autokey
+  types); RC4/Spritz show the 26-entry state with the swapped and read
+  cells marked; ElsieFour shows the 6x6 grid before and after each letter
+  (marker, plaintext and ciphertext tiles, and the rotated row and column);
+  Kryha and the single rotor show the disk or rotor position at that letter.
+  The ElsieFour sample is Kaminsky's own published test vector.
 
 See `js/generator.js`'s `pickForCiphertextLength` / `LENGTH_MODEL` for the
 exact per-cipher plaintext:ciphertext ratios and the retry loop that
@@ -337,6 +393,16 @@ you rebuild.
   that reuse ciphers.js's internal helpers (exported on `window.CipherLib`)
   to build the exact same tables/grids/permutations `encrypt()`/`decrypt()`
   use, so highlighting can never drift from the real cipher logic.
+- `js/ciphers_variants.js` — the 44 Solitaire/Chaocipher variants and
+  relatives, registered into the same `CipherLib.CIPHERS` table (so the
+  dropdown, Generate, Bulk Generate and CSV export pick them up
+  unchanged). Most are built from two generic machines, `solMachine` (a
+  configurable Solitaire deck) and `chaoMachine` (a configurable two-disk
+  Chaocipher), whose default settings reproduce Solitaire and Chaocipher
+  exactly. Each type also has a `trace()` that runs the same code path as
+  `encrypt()` while recording every step, for the visualizer.
+- `js/visualizer_variants.js` — the visualizer views for those 44 types,
+  drawn from their `trace()` output.
 - `scripts/test_ciphers.js` — a Node-based self-test: round-trips every
   cipher, and checks exact-match reference vectors for the Quagmire ciphers
   (against the ACA "Cryptogram" reference examples and the real Kryptos
@@ -348,7 +414,8 @@ you rebuild.
   test vector), and the four "looks like Chaocipher" ciphers (hand-worked
   vectors, an independent re-derivation of the Rule 30 truth table, and
   structural checks that random keys actually satisfy the Hull-Dobell/
-  Fibonacci-lag-pair properties their design depends on). Run with
+  Fibonacci-lag-pair properties their design depends on), and the 44
+  Solitaire/Chaocipher variants (see "Notes on cipher fidelity"). Run with
   `node scripts/test_ciphers.js`.
 
 ## Notes on cipher fidelity
@@ -497,3 +564,30 @@ flat/random target of 1/26 ≈ 0.0385, and far from typical English
 monoalphabetic-substitution ciphertext's ~0.066-0.068 - concretely bearing
 out the "lands in the same equivalence class" premise these four ciphers
 were built on.
+
+The 44 Solitaire/Chaocipher variants and relatives (`js/ciphers_variants.js`)
+are checked in `scripts/test_ciphers.js` as follows. ElsieFour matches the
+test vector in Kaminsky's paper (Appendix A) exactly, and a 35-symbol state
+is rejected. The two generic machines are pinned to the real ciphers:
+`solMachine` with default settings reproduces Solitaire (including
+Schneier's published sample, `SOLITAIREX` keyed by `CRYPTONOMICON` gives
+`KIRAKSFJAN`), and `chaoMachine` reproduces Chaocipher (and, with two
+permutations per letter, Double Splice). Eighteen identities tie the
+variants to ciphers that are already verified, on real plaintexts: keys
+that undo a variant's change must give back its parent (Moved Cut at 13 =
+Double Splice, Keyed Splice Count 1 / 2 = Chaocipher / Double Splice,
+reading offset 0 = Chaocipher, keyword `A` = Double Splice for both
+Vigenère compositions, and so on), and each composition must equal its
+parts run one after the other (for example Two Machines in Series =
+Chaocipher run twice, and Mirdek: No IV = Mirdek with that IV, minus its
+first 25 letters). Hand-worked vectors cover the single rotor (Enigma rotor
+I wiring from position 0 enciphers `AAA` as `EJK`), Kryha (steps 2,5 from
+offset 3 give `DFKM`), and the output-feedback keystream, and Spritz
+rejects steps w that share a factor with 26 (13, 2, 0 and 26). Every type
+is also checked for a round trip on random keys, `trace()` output equal to
+`encrypt()` output, the visualizer sample round trip, the "key information"
+format, rejection of malformed keys, and a Bulk Generate run. Separately (a
+one-off check, not part of the test script), these 44 types were compared
+with the generator they were ported from, in a classifier-training
+project: over 6,600 messages, all 44 gave identical ciphertext,
+decryption, labels and key information.

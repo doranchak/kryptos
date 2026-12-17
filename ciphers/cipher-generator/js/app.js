@@ -66,6 +66,9 @@
   let currentCipherId = CIPHER_ORDER[0];
   let currentDirection = 'encrypt';
 
+  const cipherCountEl = document.getElementById('cipherCount');
+  if (cipherCountEl) cipherCountEl.textContent = CIPHER_ORDER.length;
+
   // ---------------------------------------------------------------------
   // Cipher select + hint
   // ---------------------------------------------------------------------
@@ -148,7 +151,9 @@
       wrap.appendChild(input);
       keyFieldsEl.appendChild(wrap);
     });
-    document.getElementById('cipherHint').textContent = CIPHER_HINTS[currentCipherId] || '';
+    // Ciphers registered outside this file (js/ciphers_variants.js) carry
+    // their own hint on the descriptor.
+    document.getElementById('cipherHint').textContent = CIPHER_HINTS[currentCipherId] || def.hint || '';
   }
 
   function readFieldValues() {
@@ -186,6 +191,8 @@
       let normalized;
       if (currentCipherId === 'homophonic_substitution' && currentDirection === 'decrypt') {
         normalized = raw.replace(/[^0-9]/g, '');
+      } else if (def.normalizeText) {
+        normalized = def.normalizeText(raw); // wider alphabet than A-Z (LC4)
       } else {
         normalized = onlyLetters(raw);
       }

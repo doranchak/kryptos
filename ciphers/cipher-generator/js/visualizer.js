@@ -1611,6 +1611,10 @@
     mirdek: { values: { iv: 'IPDZOWKGSTVARMEQYBCFJNHUL', passphrase: 'KEYPHRASE' } },
   };
 
+  // Exported before the UI wiring below, so js/visualizer_variants.js can
+  // register its adapters and samples into these same registries.
+  global.CipherVisualizer = { ADAPTERS, SAMPLES };
+
   // ---------------------------------------------------------------------
   // UI wiring
   // ---------------------------------------------------------------------
@@ -1711,13 +1715,16 @@
 
     let pt, ct;
     try {
+      // A cipher with a wider alphabet than A-Z (LC4) supplies its own
+      // normalizer; everything else takes letters only.
+      const normalize = def.normalizeText || onlyLetters;
       if (source === 'pt') {
-        pt = onlyLetters(ptInput.value);
+        pt = normalize(ptInput.value);
         if (!pt) throw new Error('Please enter some plaintext.');
         ct = def.encrypt(pt, key);
         ctInput.value = ct;
       } else {
-        const normalized = id === 'homophonic_substitution' ? ctInput.value.replace(/[^0-9]/g, '') : onlyLetters(ctInput.value);
+        const normalized = id === 'homophonic_substitution' ? ctInput.value.replace(/[^0-9]/g, '') : normalize(ctInput.value);
         if (!normalized) throw new Error('Please enter some ciphertext.');
         ct = normalized;
         pt = def.decrypt(ct, key);
@@ -1814,6 +1821,4 @@
   });
   const vizTabBtn = document.querySelector('.tab-btn[data-mode="visualize"]');
   if (vizTabBtn) vizTabBtn.addEventListener('click', activateVisualizer);
-
-  global.CipherVisualizer = { ADAPTERS, SAMPLES };
 })(typeof window !== 'undefined' ? window : globalThis);

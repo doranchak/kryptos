@@ -289,6 +289,16 @@ td.mono, .mono { font-family: "SFMono-Regular", Menlo, Consolas, monospace; }
 .viz-card.hl { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
 .viz-card.hl-soft { outline: 2px dashed var(--accent-hover); outline-offset: -2px; }
 
+/* ==== Solitaire / Chaocipher variant family (js/visualizer_variants.js) ==== */
+/* a third highlight style, for pointers (RC4/Spritz output index, LC4 marker) */
+.viz-cell.hl-mark { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.viz-cell.viz-index { background: transparent; border-color: transparent; color: var(--text-muted); font-size: 0.7rem; }
+.viz-table td.hl-soft { background: var(--table-stripe); box-shadow: inset 0 0 0 2px var(--accent); }
+.viz-table td.hl-mark { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.viz-chao-tab.soft circle { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 3 2; }
+.viz-grid-pair { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+.viz-grid-pair .viz-card-row-label { margin-top: 0; }
+
 @media (max-width: 900px) {
   .viz-detail-row { grid-template-columns: 1fr; }
   .viz-io-row { grid-template-columns: 1fr; }
