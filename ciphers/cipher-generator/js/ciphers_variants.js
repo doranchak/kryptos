@@ -717,13 +717,33 @@
   });
 
   // Vigenere before or after Double Splice. `order`: 'pre' | 'post'.
+  // key.at_letter (optional, from 0; Vigenere Then Double Splice only): the
+  // disks are the machine's state just before that letter, not at letter 0.
+  // This is the form of the partial keys the kryptos-classifier known-
+  // plaintext attack reports ("at_letter": t0) when its search cannot reach
+  // back to letter 0. The machine runs from that letter on, the keyword stays
+  // in step with the absolute letter position (letter t uses keyword letter
+  // t mod length), and the letters before it come out as '?'.
   function vigChao(order) {
     return function (text, key, decrypt, trace) {
+      const t0 = key.at_letter || 0;
+      if (t0 && t0 >= text.length) throw new Error(`Start letter ${t0} is past the end of the ${text.length}-letter message (letters are counted from 0).`);
       const s = doubleChao.start(key, trace ? trace.machines[0].steps : null);
       const w = key.keyword;
       let out = '';
       for (let t = 0; t < text.length; t++) {
         const kch = w[t % w.length], kn = letterNum(kch);
+        if (t < t0) {
+          out += '?';
+          if (trace) {
+            // Placeholder records keep the trace indexed by letter position;
+            // they show the key's disks (the state at letter t0) unmoved.
+            const left = key.left.split(''), right = key.right.split('');
+            trace.machines[0].steps.push({ t, left, right, i: -1, readIdx: -1, reps: 0, ii: -1, reset: false, inChar: '?', outChar: '?', ops: [], moved: { LEFT: [], RIGHT: [] }, leftAfter: left, rightAfter: right });
+            trace.steps.push({ ptChar: text[t], ctChar: '?', keywordPos: t % w.length, lines: [`Letter ${t} comes before the key's start letter ${t0}: the key's disks describe the machine only from letter ${t0} on, so this letter is not processed ('?').`] });
+          }
+          continue;
+        }
         let res;
         if (order === 'pre') res = decrypt ? shiftLetter(s.step(text[t], true), -kn) : s.step(shiftLetter(text[t], kn), false);
         else res = decrypt ? s.step(shiftLetter(text[t], -kn), true) : shiftLetter(s.step(text[t], false), kn);
@@ -740,20 +760,29 @@
       return out;
     };
   }
+  const AT_LETTER_FIELD = { name: 'atLetter', label: 'Start letter, from 0 (optional; the attack\'s "at_letter"): the disks are the machine just before this letter', type: 'number', min: 0, placeholder: 'blank = 0 (normal use)' };
+  // Blank or 0 means no start letter, so random keys (and the CSVs) are unchanged.
+  function parseAtLetter(raw) {
+    if (String(raw == null ? '' : raw).trim() === '') return {};
+    const t0 = parseIntIn(raw, 'Start letter', 0, 1000000);
+    return t0 ? { at_letter: t0 } : {};
+  }
   [['pre', 'chaocipher_vigenere_pre', 'Chaocipher: Vigenere Then Double Splice',
-    'The plaintext is first Vigenère-enciphered with a keyword, then put through Double Splice Chaocipher. Keyword A is exactly Double Splice.',
-    'V = P + K (Vigenère, keyword cycling);  C = Double Splice(V).'],
+    'The plaintext is first Vigenère-enciphered with a keyword, then put through Double Splice Chaocipher. Keyword A is exactly Double Splice. ' +
+    'Optional start letter (the known-plaintext attack\'s "at_letter"): the two disk alphabets are then the machine\'s state just before that letter (counted from 0) instead of at the first letter. ' +
+    'The machine runs from there, the keyword stays in step with the letter\'s position in the whole message, and the letters before it come out as ?.',
+    'V = P + K (Vigenère, keyword cycling);  C = Double Splice(V).', true],
   ['post', 'chaocipher_vigenere_post', 'Chaocipher: Double Splice Then Vigenere',
     'Double Splice Chaocipher\'s output is then Vigenère-enciphered with a keyword. Keyword A is exactly Double Splice.',
-    'M = Double Splice(P);  C = M + K (Vigenère, keyword cycling).'],
-  ].forEach(([order, id, label, hint, formula]) => {
+    'M = Double Splice(P);  C = M + K (Vigenère, keyword cycling).', false],
+  ].forEach(([order, id, label, hint, formula, startLetter]) => {
     const fn = vigChao(order);
     register({
       id, label, group: 'chaocipher', vizKind: 'chao', hint, formula,
-      fields: [LEFT_FIELD, RIGHT_FIELD, KEYWORD_FIELD],
+      fields: [LEFT_FIELD, RIGHT_FIELD, KEYWORD_FIELD].concat(startLetter ? [AT_LETTER_FIELD] : []),
       randomKey() { const kw = pickDictionaryWord(4, 10); return chaoKeyValues({ keyword: kw }, { keyword: kw }); },
-      keyFromValues(v) { return Object.assign(chaoBaseKey(v), { keyword: parseKeyword(v.keyword) }); },
-      keyInfo(key) { return chaoInfo(key, ['keyword']); },
+      keyFromValues(v) { return Object.assign(chaoBaseKey(v), { keyword: parseKeyword(v.keyword) }, startLetter ? parseAtLetter(v.atLetter) : {}); },
+      keyInfo(key) { return chaoInfo(key, key.at_letter ? ['keyword', 'at_letter'] : ['keyword']); },
       encrypt(pt, key) { return fn(pt, key, false, null); },
       decrypt(ct, key) { return fn(ct, key, true, null); },
       trace(pt, key) {

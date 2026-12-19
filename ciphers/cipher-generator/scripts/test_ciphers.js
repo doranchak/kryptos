@@ -1196,6 +1196,56 @@ function numLetterT(n) { return String.fromCharCode(65 + (((n % 26) + 26) % 26))
     }
   }
 
+  // --- Vigenere Then Double Splice with a start letter: the partial keys
+  // ("at_letter": t0) the kryptos-classifier known-plaintext attack reports,
+  // whose disks are the machine's state just before letter t0. ---
+  {
+    const def = CIPHERS.chaocipher_vigenere_pre;
+    let bad = 0;
+    for (const pt of realPts) {
+      const { key } = def.randomKey({ ptLength: pt.length });
+      const ct = def.encrypt(pt, key);
+      const t0 = CL.randInt(1, pt.length - 1);
+      // The disks this key's machine has just before letter t0 ...
+      const st = def.trace(pt, key).machines[0].steps[t0];
+      const k0 = { left: st.left.join(''), right: st.right.join(''), keyword: key.keyword, at_letter: t0 };
+      // ... started at t0 must give letters t0.. of the full run (which
+      // also checks the keyword stays in step with the absolute position).
+      const q = '?'.repeat(t0);
+      if (def.encrypt(pt, k0) !== q + ct.slice(t0) || def.decrypt(ct, k0) !== q + pt.slice(t0)) bad++;
+      const tr = def.trace(pt, k0);
+      if (tr.steps.length !== pt.length || tr.machines[0].steps.length !== pt.length || tr.steps.map((s) => s.ctChar).join('') !== q + ct.slice(t0)) bad++;
+    }
+    assertEq(bad, 0, 'Vigenere Then Double Splice: start letter t0 with the machine\'s disks at t0 = letters t0.. of the full run');
+
+    // A fixed key with a start letter (Byrne's published example alphabets).
+    const base = { leftAlphabet: 'HXUCZVAMDSLKPEFJRIGTWOBNYQ', rightAlphabet: 'PTLNBQDEOYSFAVZKGJRIHWXUMC', keyword: 'KRYPTOS' };
+    const skey = def.keyFromValues(Object.assign({}, base, { atLetter: '35' }));
+    assertEq(def.keyInfo(skey), 'left=HXUCZVAMDSLKPEFJRIGTWOBNYQ right=PTLNBQDEOYSFAVZKGJRIHWXUMC keyword=KRYPTOS at_letter=35', 'Vigenere Then Double Splice: key line shows the start letter');
+    // The cross-check against the attack suite's Python engine uses a vector
+    // that is kept out of version control: it is read from the git-ignored
+    // k4-range-attack folder and runs only where that file exists.
+    const localVec = path.join(__dirname, '..', '..', '..', 'k4-range-attack', 'local-test-vectors', 'cipher_generator_k4.json');
+    if (fs.existsSync(localVec)) {
+      const v = JSON.parse(fs.readFileSync(localVec, 'utf8'));
+      const vkey = CIPHERS[v.cipher].keyFromValues(v.values);
+      assertEq(CIPHERS[v.cipher].decrypt(v.ciphertext, vkey), '?'.repeat(v.unknownPrefix) + v.expectAfterPrefix,
+        'Vigenere Then Double Splice: local start-letter vector matches the Python attack engine');
+      assertEq(CIPHERS[v.cipher].keyInfo(vkey), v.keyInfo, 'Vigenere Then Double Splice: local vector key line');
+    }
+    // Blank or 0 = no start letter (random keys and their CSV rows unchanged).
+    assertEq(JSON.stringify(def.keyFromValues(Object.assign({}, base, { atLetter: '' }))), JSON.stringify(def.keyFromValues(base)), 'Vigenere Then Double Splice: blank start letter = none');
+    assertEq(def.keyFromValues(Object.assign({}, base, { atLetter: '0' })).at_letter, undefined, 'Vigenere Then Double Splice: start letter 0 = none');
+    for (const badVal of ['-1', '3.5', 'x']) {
+      let threw = false;
+      try { def.keyFromValues(Object.assign({}, base, { atLetter: badVal })); } catch (e) { threw = true; }
+      assertTrue(threw, `Vigenere Then Double Splice: rejects start letter ${badVal}`);
+    }
+    let threw = false;
+    try { def.decrypt('ABCDE', Object.assign({}, skey, { at_letter: 5 })); } catch (e) { threw = true; }
+    assertTrue(threw, 'Vigenere Then Double Splice: rejects a start letter past the end of the message');
+  }
+
   // --- every variant: trace() = encrypt(), samples parse, key checks ---
   for (const id of variantIds) {
     const def = CIPHERS[id];

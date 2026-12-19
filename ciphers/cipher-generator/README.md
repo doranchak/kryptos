@@ -249,7 +249,14 @@ is embedded directly into the page via `js/data/*.js`.
       output from a keyed seed letter, and that stream is added to the
       plaintext). All are keyed by the two disk alphabets (two pairs for
       Two Machines in Series), plus a keyword, number or short list where
-      the variant needs one.
+      the variant needs one. Vigenère Then Double Splice also takes an
+      optional start letter (counted from 0), so that the partial keys the
+      kryptos-classifier known-plaintext attack reports as `"at_letter": t`
+      can be replayed. With a start letter, the two disk alphabets are the
+      machine's state just before letter t, not at letter 0. The machine
+      runs from letter t on, and the keyword stays in step with the letter's
+      position in the whole message. Letters before t come out as `?`.
+      Leaving it blank (or 0) gives the ordinary cipher.
     - *Related machines (5):* RC4 on 26 Letters and Spritz on 26 Letters
       (the stream ciphers' state shrunk to a permutation of 0-25, keyed by a
       passphrase, plus Spritz's odd step w; keystream added mod 26),
@@ -591,3 +598,50 @@ one-off check, not part of the test script), these 44 types were compared
 with the generator they were ported from, in a classifier-training
 project: over 6,600 messages, all 44 gave identical ciphertext,
 decryption, labels and key information.
+
+## K4-like layered schemes
+
+22 further cipher types, in `js/ciphers_k4like.js`, all labelled **K4-like: ...** in the cipher list. Each is a pipeline of one to three
+same-length, letters-to-letters steps (a repeating key, a grid autokey, a progressive key, a grid route, a 2x2 Hill step on vertical pairs ...).
+They were kept because their test ciphers show the ciphertext features of Kryptos K4 (doubled letters aligned in rows of 7, repeats at lag 7,
+repeated vertical bigrams at width 21, flat letter counts) clearly more often than random text does.
+
+- **substitution + columns**
+  - `k4l_vig_columns_read` - Repeating Key Then Read Down Columns: A repeating key as long as the grid is wide, then the grid (filled in rows) is read off down its columns.
+  - `k4l_vig_columnar` - Repeating Key Then Columnar Transposition: A repeating key, then a keyword columnar transposition with as many columns as the key has letters.
+  - `k4l_vig_columns_write` - Repeating Key Then Written Down Columns: A repeating key as long as the grid is wide, then the result is written down the columns of the grid and read off in rows.
+  - `k4l_columns_vhill` - Written Down Columns Then Hill on Vertical Pairs: The message is written down the columns of a grid and read in rows, then a 2x2 Hill matrix is applied to vertical pairs.
+  - `k4l_columns_row_step` - Written Down Columns Then Key Stepped Each Row: The message is written down the columns of a grid and read in rows, then a repeating key as long as the grid is wide is applied, advancing by a fixed step after every row.
+  - `k4l_columns_pt_autokey` - Written Down Columns Then Plaintext Grid Autokey: The message is written down the columns of a grid and read in rows, then each letter is keyed by the (rewritten) plaintext letter one row up.
+  - `k4l_vslide_columns` - Slidefair on Vertical Pairs Then Written Down Columns: Slidefair on vertical pairs of the grid, then the result is written down the columns and read in rows.
+- **grid feedback**
+  - `k4l_grid_autokey_2d` - Two-Way Grid Autokey: Grid autokey in which one chosen column is keyed by the ciphertext letter to its left instead of the one above. Doubled letters then start in the column before it, and repeats at the grid width come from the other columns.
+  - `k4l_chain_route` - Chained Letters Written Down Columns: Each letter is keyed by the ciphertext letter before it (primer of one letter), and the result is written down the columns of a grid and read off in rows.
+  - `k4l_ct_autokey` - Grid Autokey (Ciphertext Above): The message is written in rows as wide as the primer; the primer keys the first row and every later letter is keyed by the ciphertext letter directly above it. Ciphertext repeats at a lag of the grid width are as common as the first letter of the alphabet is in the plaintext.
+  - `k4l_chain_route_vig` - Chained Letters Down Columns Then Repeating Key: Chained letters written down the columns of a grid and read in rows, then a repeating key as long as the grid is wide.
+  - `k4l_ct_autokey_vig` - Grid Autokey Then Repeating Key: Grid autokey (each letter keyed by the ciphertext letter above), then a repeating key as long as the grid is wide. The second step leaves the repeats at that lag in place.
+  - `k4l_grid_autokey_2d_vig` - Two-Way Grid Autokey Then Repeating Key: Two-way grid autokey, then a repeating key as long as the grid is wide.
+  - `k4l_chain` - Chained Letters: Each letter is keyed by the ciphertext letter before it; the primer is a single letter.
+  - `k4l_pt_autokey_vig` - Plaintext Grid Autokey Then Repeating Key: Each letter is keyed by the plaintext letter one grid row up, then a repeating key as long as the grid is wide is applied.
+  - `k4l_chain_row_step` - Chained Letters Then Key Stepped Each Row: Chained letters (each keyed by the ciphertext letter before it), then a repeating key as long as the grid is wide that advances by a fixed step after every row.
+- **route + substitution**
+  - `k4l_route_ct_autokey` - Grid Route Then Grid Autokey: A grid route transposition, then grid autokey.
+  - `k4l_q3_route` - Quagmire III Then Grid Route: A keyed-alphabet repeating key, then a grid route transposition.
+- **fractionation**
+  - `k4l_frac_ct_autokey` - 2x13 Fractionation Then Grid Autokey: 2x13 fractionation along the rows, then grid autokey.
+- **stateful + mask**
+  - `k4l_mtb_row_step` - Move-to-Back Then Key Stepped Each Row: Move-to-Back substitution, then a repeating key as long as the grid is wide that advances by a fixed step after every row.
+  - `k4l_mtf_vig` - Move-to-Front Then Repeating Key: Move-to-Front substitution, then a repeating key as long as the grid is wide.
+- **self-masking key**
+  - `k4l_interrupted_key` - Interrupted Repeating Key: A repeating key that restarts from its first letter after every occurrence of a chosen letter in the plaintext or in the ciphertext.
+
+Notes:
+
+- Manual mode shows one group of fields per step ("Step 1 (...)", "Step 2 (...)").
+- Text fields of a running-key step accept sculpture presets instead of a typed key: `@K1PT`, `@K2PT`, `@K3PT`, `@K123PT`, `@K1CT`, `@K2CT`, `@K3CT`,
+  `@K123CT`, `@TABLEAU`, `@TABLEAUCOLS`, `@MORSE`, `@KA`, optionally with a start offset (`@K3PT:120`).
+- Random keys are generic (dictionary words, random widths 5-9). `randomKey({ theme: true })` draws Kryptos keys instead: width 7, keywords and
+  alphabets from the sculpture.
+- The library defines more schemes than it registers; the rest are reachable as `CipherLib.k4like.byId[id]`, and setting `ONLY = null` at the
+  end of the file registers all of them.
+- Tests: `node scripts/test_ciphers_k4like.js`.
