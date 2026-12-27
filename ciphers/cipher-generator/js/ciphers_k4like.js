@@ -665,6 +665,179 @@
     };
   }
 
+  // The Slidefair rule on one pair (alphabet indices) and its inverse.
+  function slidePair(p1, p2, kk) { return (p2 - p1 + 26) % 26 === kk ? [(p1 + 1) % 26, (p2 + 1) % 26] : [(p2 - kk + 26) % 26, (p1 + kk) % 26]; }
+  function unslidePair(c1, c2, kk) { return (c2 - c1 + 26) % 26 === kk ? [(c1 + 25) % 26, (c2 + 25) % 26] : [(c2 - kk + 26) % 26, (c1 + kk) % 26]; }
+
+  // Slidefair on letters `gap` rows apart: the rows are taken in blocks of 2*gap and each
+  // row of a block's first half is paired with the row `gap` below it (gap 3 in rows of 7
+  // pairs letters 21 apart). One key letter per column; unpaired letters take it as a shift.
+  function vpairsGap(n, w, gap, each, single) {
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / w);
+      if (row % (2 * gap) < gap) { const j = i + gap * w; if (j < n) each(i, j, i % w); else single(i, i % w); }
+    }
+  }
+  function vslidegap(cfg) {
+    cfg = cfg || {};
+    const run = (t, k, f, single) => {
+      const alph = alphOf(k.alph), m = indexMap(alph), n = t.length, o = new Array(n), kw = k.keyword;
+      vpairsGap(n, k.width, k.gap, (i, j, col) => {
+        const r = f(m[code(t, i)], m[code(t, j)], m[code(kw, col % kw.length)]);
+        o[i] = alph[r[0]]; o[j] = alph[r[1]];
+      }, (i, col) => { o[i] = alph[single(m[code(t, i)], m[code(kw, col % kw.length)])]; });
+      return o.join('');
+    };
+    return {
+      kind: 'vslidegap', title: cfg.title || 'Slidefair on letters rows apart',
+      fields: [{ name: 'width', label: 'Grid width', type: 'number', min: 1, max: 400 },
+        { name: 'gap', label: 'Rows between the two letters of a pair (2 or more)', type: 'number', min: 2, max: 20 },
+        { name: 'keyword', label: 'Keyword (one letter per column, repeating)', type: 'text', placeholder: 'e.g. KRYPTOS' }, ALPH_FIELD],
+      random(o) {
+        const width = cfg.width === 'shared' ? o.width : (o.theme ? 7 : randInt(4, 12));
+        return { width, gap: o.theme ? randChoice([3, 3, 2]) : randChoice([2, 3]), keyword: o.theme ? randChoice(THEME_WORDS_7) : pickDictionaryWord(4, 10), alph: randomAlphKeyword(o) };
+      },
+      parse(v) { return { width: parseIntIn(v.width, 'Grid width', 1, 400), gap: parseIntIn(v.gap, 'Gap', 2, 20), keyword: parseWord(v.keyword, 'Keyword'), alph: onlyLetters(v.alph) }; },
+      toValues(k) { return { width: String(k.width), gap: String(k.gap), keyword: k.keyword, alph: k.alph }; },
+      info(k) { return `width=${k.width} gap=${k.gap} key=${k.keyword} alph=${k.alph || 'AZ'}`; },
+      enc(t, k) { return run(t, k, slidePair, (p, kk) => (p + kk) % 26); },
+      dec(t, k) { return run(t, k, unslidePair, (c, kk) => (c - kk + 26) % 26); },
+    };
+  }
+
+  // Slidefair on neighbouring letters (the classical digraphic use): letters 1-2, 3-4, ...
+  // are pairs, the n-th pair takes the n-th keyword letter; an odd last letter is shifted.
+  function hslide(cfg) {
+    cfg = cfg || {};
+    const run = (t, k, f, single) => {
+      const alph = alphOf(k.alph), m = indexMap(alph), n = t.length, o = new Array(n), kw = k.keyword;
+      for (let i = 0; i < n; i += 2) {
+        const kk = m[code(kw, (i >> 1) % kw.length)];
+        if (i + 1 < n) { const r = f(m[code(t, i)], m[code(t, i + 1)], kk); o[i] = alph[r[0]]; o[i + 1] = alph[r[1]]; } else o[i] = alph[single(m[code(t, i)], kk)];
+      }
+      return o.join('');
+    };
+    return {
+      kind: 'hslide', title: cfg.title || 'Slidefair on neighbouring letters',
+      fields: [{ name: 'keyword', label: 'Keyword (one letter per pair, repeating)', type: 'text', placeholder: 'e.g. KRYPTOS' }, ALPH_FIELD],
+      random(o) { return { keyword: o.theme ? randChoice(THEME_WORDS) : pickDictionaryWord(4, 10), alph: randomAlphKeyword(o) }; },
+      parse(v) { return { keyword: parseWord(v.keyword, 'Keyword'), alph: onlyLetters(v.alph) }; },
+      toValues(k) { return { keyword: k.keyword, alph: k.alph }; },
+      info(k) { return `key=${k.keyword} alph=${k.alph || 'AZ'}`; },
+      enc(t, k) { return run(t, k, slidePair, (p, kk) => (p + kk) % 26); },
+      dec(t, k) { return run(t, k, unslidePair, (c, kk) => (c - kk + 26) % 26); },
+    };
+  }
+
+  // --- a repeating key shifted by a second keyword, one letter per grid row ---------------
+  // key(row r, column c) = colkey[c] + rowkey[r] on the alphabet's indices: within a row it is
+  // the column keyword, and every row moves it by the next letter of the row keyword (the
+  // "key stepped each row" with the step taken from a word instead of a fixed number).
+  function rowkey(cfg) {
+    cfg = cfg || {};
+    const keyAt = (k) => { const kw = k.keyword, rk = k.rowKeyword, w = kw.length; return (i, p, c, m) => (m[code(kw, i % w)] + m[code(rk, Math.floor(i / w) % rk.length)]) % 26; };
+    return {
+      kind: 'rowkey', title: cfg.title || 'repeating key shifted by a row keyword',
+      fields: [{ name: 'keyword', label: 'Column keyword (its length is the grid width)', type: 'text', placeholder: 'e.g. KRYPTOS' },
+        { name: 'rowKeyword', label: 'Row keyword (one letter per grid row, repeating)', type: 'text', placeholder: 'e.g. BERLIN' }, ALPH_FIELD, MODE_FIELD],
+      random(o) {
+        let rk = o.theme ? randChoice(THEME_WORDS) : pickDictionaryWord(4, 9);
+        if (rk.length < 2) rk += 'B';
+        return { keyword: wordOfLength(o.width, o.theme), rowKeyword: rk, alph: randomAlphKeyword(o), mode: randomMode(cfg.modes) };
+      },
+      parse(v) { return { keyword: parseWord(v.keyword, 'Column keyword'), rowKeyword: parseWord(v.rowKeyword, 'Row keyword'), alph: onlyLetters(v.alph), mode: parseMode(v.mode) }; },
+      toValues(k) { return { keyword: k.keyword, rowKeyword: k.rowKeyword, alph: k.alph, mode: k.mode }; },
+      info(k) { return `key=${k.keyword} rows=${k.rowKeyword} alph=${k.alph || 'AZ'} ${k.mode}`; },
+      enc(t, k) { return tableauEnc(t, k.alph, k.mode, keyAt(k)); },
+      dec(t, k) { return tableauDec(t, k.alph, k.mode, keyAt(k)); },
+    };
+  }
+
+  // --- move-to-front / move-to-back with one alphabet per grid column ---------------------
+  // Every column of the grid keeps its own copy of the keyed alphabet. A letter becomes its
+  // current position in its column's alphabet (A = 0) and then moves to the front (or the
+  // back) of that alphabet only, so a letter that recurs down a column gives the same output
+  // letter (A for front, Z for back) one row apart.
+  function colmt(cfg) {
+    cfg = cfg || {};
+    const front = cfg.end !== 'back';
+    const move = (a, idx, ch) => { a.splice(idx, 1); if (front) a.unshift(ch); else a.push(ch); };
+    return {
+      kind: front ? 'colmtf' : 'colmtb', title: cfg.title || `move-to-${front ? 'front' : 'back'}, one alphabet per column`,
+      fields: [{ name: 'width', label: 'Grid width (one self-rearranging alphabet per column)', type: 'number', min: 1, max: 400 },
+        { name: 'keyword', label: 'Keyword (builds every column\'s starting mixed alphabet)', type: 'text', placeholder: 'e.g. SHADOW' }],
+      random(o) {
+        const width = cfg.width === 'shared' ? o.width : (o.theme ? 7 : randInt(4, 12));
+        return { width, keyword: o.theme ? randChoice(THEME_WORDS) : pickDictionaryWord(5, 9) };
+      },
+      parse(v) { return { width: parseIntIn(v.width, 'Grid width', 1, 400), keyword: parseWord(v.keyword, 'Keyword') }; },
+      toValues(k) { return { width: String(k.width), keyword: k.keyword }; },
+      info(k) { return `width=${k.width} keyword=${k.keyword}`; },
+      enc(t, k) {
+        const s = keyedAlphabet26(k.keyword), lists = [];
+        for (let c = 0; c < k.width; c++) lists.push(s.split(''));
+        let o = '';
+        for (let i = 0; i < t.length; i++) { const a = lists[i % k.width], idx = a.indexOf(t[i]); o += ALPHABET[idx]; move(a, idx, t[i]); }
+        return o;
+      },
+      dec(t, k) {
+        const s = keyedAlphabet26(k.keyword), lists = [];
+        for (let c = 0; c < k.width; c++) lists.push(s.split(''));
+        let o = '';
+        for (let i = 0; i < t.length; i++) { const a = lists[i % k.width], idx = code(t, i), ch = a[idx]; o += ch; move(a, idx, ch); }
+        return o;
+      },
+    };
+  }
+
+  // --- written down the columns in keyword order ---------------------------------------
+  // The keyword columnar transposition run backwards: the text fills the columns of the grid
+  // (taken in the keyword's alphabetical order, each top to bottom) and is read off in rows.
+  function colwrite(cfg) {
+    cfg = cfg || {};
+    const order = (k) => orderFromRanks(keywordColumnRanks(k.keyword));
+    return {
+      kind: 'colwrite', title: cfg.title || 'written down keyword-ordered columns',
+      fields: [{ name: 'keyword', label: 'Column keyword (its length is the grid width; the columns are filled in its alphabetical order)', type: 'text', placeholder: 'e.g. KRYPTOS' }],
+      random(o) {
+        if (o.theme && o.width === 7) return { keyword: randChoice(THEME_WORDS_7) };
+        return { keyword: pickDistinctLetterWord(o.width, o.width) || wordOfLength(o.width, false) };
+      },
+      parse(v) { const k = parseWord(v.keyword, 'Column keyword'); if (k.length < 2) throw new Error('Column keyword needs at least 2 letters.'); return { keyword: k }; },
+      toValues(k) { return { keyword: k.keyword }; },
+      info(k) { return `columns=${k.keyword}`; },
+      enc(t, k) { return columnarDecryptRaw(t, order(k)); },
+      dec(t, k) { return columnarEncryptRaw(t, order(k)); },
+    };
+  }
+
+  // --- grid autokey from the two letters above ("Fibonacci" feedback) -----------------------
+  // key(i) = src[i - w] + src[i - 2w] (src = plaintext or ciphertext); the first row is keyed
+  // by the primer, the second by the primer plus the letter above.
+  function autokey2(cfg) {
+    cfg = cfg || {};
+    const fb = cfg.feedback || 'pt';
+    const keyAt = (k) => {
+      const pr = k.primer, w = pr.length;
+      return (i, p, c, m) => {
+        const src = fb === 'ct' ? c : p;
+        if (i < w) return m[code(pr, i)];
+        if (i < 2 * w) return (src[i - w] + m[code(pr, i - w)]) % 26;
+        return (src[i - w] + src[i - 2 * w]) % 26;
+      };
+    };
+    return {
+      kind: `autokey2-${fb}`, title: cfg.title || `${fb === 'ct' ? 'ciphertext' : 'plaintext'} autokey from the two letters above`,
+      fields: [{ name: 'primer', label: `Primer (its length is the grid width; ${fb === 'ct' ? 'ciphertext' : 'plaintext'} feedback from two rows)`, type: 'text', placeholder: 'e.g. KRYPTOS' }, ALPH_FIELD, MODE_FIELD],
+      random(o) { return { primer: wordOfLength(o.width, o.theme), alph: randomAlphKeyword(o), mode: randomMode(cfg.modes) }; },
+      parse(v) { return { primer: parseWord(v.primer, 'Primer'), alph: onlyLetters(v.alph), mode: parseMode(v.mode) }; },
+      toValues(k) { return { primer: k.primer, alph: k.alph, mode: k.mode }; },
+      info(k) { return `primer=${k.primer} alph=${k.alph || 'AZ'} ${k.mode}`; },
+      enc(t, k) { return tableauEnc(t, k.alph, k.mode, keyAt(k)); },
+      dec(t, k) { return tableauDec(t, k.alph, k.mode, keyAt(k)); },
+    };
+  }
+
   // --- two systems on alternate letters -------------------------------------------
   function interleave(a, b, cfg) {
     cfg = cfg || {};
@@ -711,6 +884,7 @@
     const toValues = (key) => { const v = {}; layers.forEach((ly, j) => { const lv = ly.toValues(key.steps[j]); Object.keys(lv).forEach((f) => { v[fname(j, f)] = lv[f]; }); }); return v; };
     return {
       id: def.id, label: def.label, group: 'k4like', family: def.family, hint: def.hint, motive: def.motive, layers,
+      wave: def.wave || 1, parent: def.parent || null,
       // true when every ciphertext letter stands where its plaintext letter stood (no transposition step)
       positional: layers.every((ly) => ['route', 'columnar', 'skip'].indexOf(ly.kind) < 0),
       fields,
@@ -951,6 +1125,196 @@
     motive: 'A search result that keeps letters in place: a self-rearranging alphabet, then a keyword whose alphabet advances after every row.',
     hint: 'Move-to-Back substitution, then a repeating key as long as the grid is wide that advances by a fixed step after every row.' });
 
+  // ---- H. variations of six schemes (model-16) ----------------------------------------------
+  // Each varies one of k4l_mtb_row_step, k4l_mtf_vig, k4l_chain_route_vig, k4l_chain_row_step,
+  // k4l_vslide_columns and k4l_pt_autokey_vig (its `parent`) in one part: a new self-rearranging
+  // alphabet, a different second key, a different column rewrite, a different pairing or feedback.
+  const COLS_WRITE = { fixed: { route: 'cols_down', inverse: true } }, COLS_READ = { fixed: { route: 'cols_down', inverse: false } };
+  const ROWS = { rows: true };
+  const v2 = (def) => add(Object.assign({ wave: 2 }, def));
+
+  // stateful alphabets
+  v2({ id: 'k4l_mtf_row_step', parent: 'k4l_mtb_row_step', family: 'stateful + mask', label: 'K4-like: Move-to-Front Then Key Stepped Each Row',
+    layers: [existing('move_to_front', 'Move-to-Front substitution'), tableau(ROWS)],
+    motive: 'Move-to-Back Then Key Stepped Each Row with the used letter moved to the front: a doubled plaintext letter becomes an A instead of a Z, and the row step spreads those A\'s over the alphabet row by row.',
+    hint: 'Move-to-Front substitution, then every grid row is shifted by a fixed step more than the row before.' });
+  v2({ id: 'k4l_mtb_vig', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Move-to-Back Then Repeating Key',
+    layers: [existing('move_to_back', 'Move-to-Back substitution'), periodic(W)],
+    motive: 'Move-to-Front Then Repeating Key with the used letter moved to the back: a doubled plaintext letter becomes a Z, and recently used letters sit near the end of the alphabet.',
+    hint: 'Move-to-Back substitution, then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_colmtf_vig', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Column Move-to-Front Then Repeating Key',
+    layers: [colmt({ end: 'front', width: 'shared' }), periodic(W)],
+    motive: 'Move-to-front with one alphabet per grid column: a plaintext letter that recurs in the same column one row down gives an A both times, and the repeating key keeps that pair equal, so the repeats land at the grid width.',
+    hint: 'Each grid column keeps its own move-to-front alphabet (a letter becomes its position in its column\'s alphabet, then moves to that alphabet\'s front); then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_colmtb_row_step', parent: 'k4l_mtb_row_step', family: 'stateful + mask', label: 'K4-like: Column Move-to-Back Then Key Stepped Each Row',
+    layers: [colmt({ end: 'back', width: 'shared' }), tableau(ROWS)],
+    motive: 'Move-to-back with one alphabet per grid column, then a key that steps each row: letters that recur down a column give Z\'s one row apart, which the row step turns into a constant difference down the column.',
+    hint: 'Each grid column keeps its own move-to-back alphabet; then every grid row is shifted by a fixed step more than the row before.' });
+  v2({ id: 'k4l_colmtf_row_step', parent: 'k4l_mtb_row_step', family: 'stateful + mask', label: 'K4-like: Column Move-to-Front Then Key Stepped Each Row',
+    layers: [colmt({ end: 'front', width: 'shared' }), tableau(ROWS)],
+    motive: 'Move-to-front with one alphabet per grid column, then a key that steps each row.',
+    hint: 'Each grid column keeps its own move-to-front alphabet; then every grid row is shifted by a fixed step more than the row before.' });
+  v2({ id: 'k4l_colmtb_vig', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Column Move-to-Back Then Repeating Key',
+    layers: [colmt({ end: 'back', width: 'shared' }), periodic(W)],
+    motive: 'Move-to-back with one alphabet per grid column, then a repeating key of the grid width.',
+    hint: 'Each grid column keeps its own move-to-back alphabet; then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_mtf_rowkey', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Move-to-Front Then Row-Shifted Repeating Key',
+    layers: [existing('move_to_front', 'Move-to-Front substitution'), rowkey()],
+    motive: 'Move-to-front, then a repeating key that a second keyword shifts row by row: the stepped key of the row-step schemes with the steps spelled by a word.',
+    hint: 'Move-to-Front substitution, then a repeating key as long as the grid is wide, shifted on every grid row by the next letter of a second (row) keyword.' });
+  v2({ id: 'k4l_mtb_rowkey', parent: 'k4l_mtb_row_step', family: 'stateful + mask', label: 'K4-like: Move-to-Back Then Row-Shifted Repeating Key',
+    layers: [existing('move_to_back', 'Move-to-Back substitution'), rowkey()],
+    motive: 'Move-to-back, then a repeating key shifted row by row by a second keyword.',
+    hint: 'Move-to-Back substitution, then a repeating key as long as the grid is wide, shifted on every grid row by the next letter of a row keyword.' });
+  v2({ id: 'k4l_mtf_vig_columns', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Move-to-Front, Repeating Key, Written Down Columns',
+    layers: [existing('move_to_front', 'Move-to-Front substitution'), periodic(W), route(COLS_WRITE)],
+    motive: 'Move-to-Front Then Repeating Key, with the result written down the columns of the grid and read in rows: the A\'s of doubled letters move from neighbouring places to places a grid width apart.',
+    hint: 'Move-to-Front substitution, then a repeating key as long as the grid is wide, then the result is written down the columns of the grid and read off in rows.' });
+
+  // chained letters
+  v2({ id: 'k4l_chain_rowkey', parent: 'k4l_chain_row_step', family: 'grid feedback', label: 'K4-like: Chained Letters Then Row-Shifted Repeating Key',
+    layers: [autokey({ feedback: 'ct', lag: 1 }), rowkey()],
+    motive: 'The chain, then a repeating key that a row keyword shifts after every row (Chained Letters Then Key Stepped Each Row with the step spelled by a word, and a keyword within the row).',
+    hint: 'Chained letters (each keyed by the ciphertext letter before it), then a repeating key as long as the grid is wide, shifted on every row by the next letter of a row keyword.' });
+  v2({ id: 'k4l_chain_colwrite_vig', parent: 'k4l_chain_route_vig', family: 'grid feedback', label: 'K4-like: Chained Letters Down Keyed Columns Then Repeating Key',
+    layers: [autokey({ feedback: 'ct', lag: 1 }), colwrite(), periodic(W)],
+    motive: 'Chained Letters Down Columns Then Repeating Key with the columns filled in keyword order: the chain\'s doubled letters still become repeats one row apart, but the columns no longer follow each other left to right.',
+    hint: 'Chained letters, written down the columns of a grid taken in keyword order and read off in rows, then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_chain_route_row_step', parent: 'k4l_chain_route_vig', family: 'grid feedback', label: 'K4-like: Chained Letters Down Columns Then Key Stepped Each Row',
+    layers: [autokey({ feedback: 'ct', lag: 1 }), route(COLS_WRITE), tableau(ROWS)],
+    motive: 'The chain written down the columns, then a key stepped each row instead of a repeating key: the repeats one row apart get a constant difference rather than staying equal.',
+    hint: 'Chained letters written down the columns of a grid and read in rows, then every row is shifted by a fixed step more than the row before.' });
+  v2({ id: 'k4l_ptchain_route_vig', parent: 'k4l_chain_route_vig', family: 'grid feedback', label: 'K4-like: Plaintext-Chained Letters Down Columns Then Repeating Key',
+    layers: [autokey({ feedback: 'pt', lag: 1 }), route(COLS_WRITE), periodic(W)],
+    motive: 'The chain keyed by the previous plaintext letter instead of the previous ciphertext letter: two neighbouring outputs agree when the plaintext letters on either side of them agree (as in EVE, ERE), which the column rewrite turns into repeats one row apart.',
+    hint: 'Each letter keyed by the plaintext letter before it, written down the columns of a grid and read in rows, then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_ptchain_row_step', parent: 'k4l_chain_row_step', family: 'grid feedback', label: 'K4-like: Plaintext-Chained Letters Then Key Stepped Each Row',
+    layers: [autokey({ feedback: 'pt', lag: 1 }), tableau(ROWS)],
+    motive: 'Each letter keyed by the plaintext letter before it, then a key stepped each row.',
+    hint: 'Each letter keyed by the plaintext letter before it (a one-letter primer), then every grid row is shifted by a fixed step more than the row before.' });
+
+  // Slidefair
+  v2({ id: 'k4l_vslide_cols_read', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Slidefair on Vertical Pairs Then Read Down Columns',
+    layers: [vslide({ width: 'shared' }), route(COLS_READ)],
+    motive: 'Slidefair on vertical pairs with the grid then read down its columns instead of re-written by them: each vertical pair becomes two neighbouring letters, so a repeated plaintext pair in a column gives a repeated bigram.',
+    hint: 'Slidefair on vertical pairs of the grid, then the grid (filled in rows) is read off down its columns.' });
+  v2({ id: 'k4l_hslide_columns', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Slidefair on Neighbouring Letters Then Written Down Columns',
+    layers: [hslide(), route(COLS_WRITE)],
+    motive: 'The classical Slidefair (neighbouring letters as pairs, one keyword letter per pair), then the result written down the columns: the two letters of each pair end up one above the other, so repeated pairs become repeated vertical bigrams at the grid width.',
+    hint: 'Slidefair on neighbouring letters (letters 1-2, 3-4, ... with one keyword letter per pair), then the result is written down the columns of a grid and read off in rows.' });
+  v2({ id: 'k4l_vslide_vig', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Slidefair on Vertical Pairs Then Repeating Key',
+    layers: [vslide({ width: 'shared' }), periodic(W)],
+    motive: 'Slidefair on vertical pairs under a repeating key of the same width, which keeps every column\'s pairs together.',
+    hint: 'Slidefair on vertical pairs of the grid, then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_vslide_row_step', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Slidefair on Vertical Pairs Then Key Stepped Each Row',
+    layers: [vslide({ width: 'shared' }), tableau(ROWS)],
+    motive: 'Slidefair on vertical pairs, then a key stepped each row.',
+    hint: 'Slidefair on vertical pairs of the grid, then every grid row is shifted by a fixed step more than the row before.' });
+  v2({ id: 'k4l_vslidegap_columns', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Slidefair on Letters Rows Apart Then Written Down Columns',
+    layers: [vslidegap({ width: 'shared' }), route(COLS_WRITE)],
+    motive: 'Slidefair on letters two or three rows apart (21 letters apart in rows of 7), then the column rewrite.',
+    hint: 'Slidefair on pairs of letters two or three grid rows apart (one key letter per column), then the result is written down the columns of the grid and read off in rows.' });
+  v2({ id: 'k4l_vslide_colwrite', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Slidefair on Vertical Pairs Then Down Keyed Columns',
+    layers: [vslide({ width: 'shared' }), colwrite()],
+    motive: 'Slidefair on vertical pairs, then the result written down the columns taken in keyword order.',
+    hint: 'Slidefair on vertical pairs of the grid, then the result is written down the columns of the grid in keyword order and read off in rows.' });
+
+  // plaintext grid autokey
+  v2({ id: 'k4l_pt_autokey_row_step', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Plaintext Grid Autokey Then Key Stepped Each Row',
+    layers: [autokey({ feedback: 'pt' }), tableau(ROWS)],
+    motive: 'Each letter keyed by the plaintext letter above it, then a key stepped each row instead of a repeating key.',
+    hint: 'Each letter is keyed by the plaintext letter one grid row up, then every grid row is shifted by a fixed step more than the row before.' });
+  v2({ id: 'k4l_pt_autokey_rowkey', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Plaintext Grid Autokey Then Row-Shifted Repeating Key',
+    layers: [autokey({ feedback: 'pt' }), rowkey()],
+    motive: 'The plaintext grid autokey under a repeating key shifted row by row by a second keyword.',
+    hint: 'Each letter is keyed by the plaintext letter one grid row up, then a repeating key as long as the grid is wide, shifted on every row by the next letter of a row keyword.' });
+  v2({ id: 'k4l_pt_autokey_2d_vig', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Two-Way Plaintext Grid Autokey Then Repeating Key',
+    layers: [autokey({ feedback: 'pt', left: true }), periodic(W)],
+    motive: 'The plaintext grid autokey with one column keyed by the plaintext letter to its left instead of the one above, then a repeating key.',
+    hint: 'Each letter is keyed by the plaintext letter one grid row up, except one chosen column keyed by the plaintext letter to its left; then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_pt_fib_autokey_vig', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Two-Row Plaintext Grid Autokey Then Repeating Key',
+    layers: [autokey2({ feedback: 'pt' }), periodic(W)],
+    motive: 'Each letter keyed by the sum of the two plaintext letters above it (one and two rows up), then a repeating key: two outputs one row apart agree when the plaintext letters three rows apart do.',
+    hint: 'Each letter is keyed by the sum of the plaintext letters one and two grid rows up (the first rows by the primer), then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_pt_autokey_columns', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Plaintext Grid Autokey Then Written Down Columns',
+    layers: [autokey({ feedback: 'pt' }), route(COLS_WRITE)],
+    motive: 'The plaintext grid autokey, then the result written down the columns of a grid of the same width and read in rows (Written Down Columns Then Plaintext Grid Autokey in the other order).',
+    hint: 'Each letter is keyed by the plaintext letter one grid row up, then the result is written down the columns of the grid and read off in rows.' });
+  v2({ id: 'k4l_pt_autokey_cols_read', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Plaintext Grid Autokey Then Read Down Columns',
+    layers: [autokey({ feedback: 'pt' }), route(COLS_READ)],
+    motive: 'The plaintext grid autokey, then the grid read off down its columns: letters keyed one above the other become neighbours.',
+    hint: 'Each letter is keyed by the plaintext letter one grid row up, then the grid (filled in rows) is read off down its columns.' });
+
+  // second round: the column rewrites that made the first round K4-like, on the other first steps
+  v2({ id: 'k4l_ptchain_colwrite_vig', parent: 'k4l_chain_route_vig', family: 'grid feedback', label: 'K4-like: Plaintext-Chained Letters Down Keyed Columns Then Repeating Key',
+    layers: [autokey({ feedback: 'pt', lag: 1 }), colwrite(), periodic(W)],
+    motive: 'The plaintext chain written down the columns in keyword order, then a repeating key.',
+    hint: 'Each letter keyed by the plaintext letter before it, written down the columns of a grid in keyword order and read in rows, then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_mtb_vig_columns', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Move-to-Back, Repeating Key, Written Down Columns',
+    layers: [existing('move_to_back', 'Move-to-Back substitution'), periodic(W), route(COLS_WRITE)],
+    motive: 'Move-to-back under a repeating key, then the column rewrite.',
+    hint: 'Move-to-Back substitution, then a repeating key as long as the grid is wide, then the result is written down the columns of the grid and read off in rows.' });
+  v2({ id: 'k4l_mtb_vig_cols_read', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Move-to-Back, Repeating Key, Read Down Columns',
+    layers: [existing('move_to_back', 'Move-to-Back substitution'), periodic(W), route(COLS_READ)],
+    motive: 'Move-to-back under a repeating key, then the grid read down its columns: each column is one alphabet, so its letters come out together.',
+    hint: 'Move-to-Back substitution, then a repeating key as long as the grid is wide, then the grid (filled in rows) is read off down its columns.' });
+  v2({ id: 'k4l_mtf_vig_cols_read', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Move-to-Front, Repeating Key, Read Down Columns',
+    layers: [existing('move_to_front', 'Move-to-Front substitution'), periodic(W), route(COLS_READ)],
+    motive: 'Move-to-front under a repeating key, then the grid read down its columns.',
+    hint: 'Move-to-Front substitution, then a repeating key as long as the grid is wide, then the grid (filled in rows) is read off down its columns.' });
+  v2({ id: 'k4l_mtb_row_step_columns', parent: 'k4l_mtb_row_step', family: 'stateful + mask', label: 'K4-like: Move-to-Back, Key Stepped Each Row, Written Down Columns',
+    layers: [existing('move_to_back', 'Move-to-Back substitution'), tableau(ROWS), route(COLS_WRITE)],
+    motive: 'Move-to-Back Then Key Stepped Each Row, with the result written down the columns of the grid and read in rows.',
+    hint: 'Move-to-Back substitution, then every grid row is shifted by a fixed step more than the row before, then the result is written down the columns and read off in rows.' });
+  v2({ id: 'k4l_mtf_row_step_columns', parent: 'k4l_mtb_row_step', family: 'stateful + mask', label: 'K4-like: Move-to-Front, Key Stepped Each Row, Written Down Columns',
+    layers: [existing('move_to_front', 'Move-to-Front substitution'), tableau(ROWS), route(COLS_WRITE)],
+    motive: 'Move-to-Front, a key stepped each row, then the column rewrite.',
+    hint: 'Move-to-Front substitution, then every grid row is shifted by a fixed step more than the row before, then the result is written down the columns and read off in rows.' });
+  v2({ id: 'k4l_colmtf_vig_cols_read', parent: 'k4l_mtf_vig', family: 'stateful + mask', label: 'K4-like: Column Move-to-Front, Repeating Key, Read Down Columns',
+    layers: [colmt({ end: 'front', width: 'shared' }), periodic(W), route(COLS_READ)],
+    motive: 'One move-to-front alphabet per column under a repeating key, then the grid read down its columns: a letter that recurs down a column gives a doubled letter.',
+    hint: 'Each grid column keeps its own move-to-front alphabet; then a repeating key as long as the grid is wide; then the grid is read off down its columns.' });
+  v2({ id: 'k4l_vslidegap_cols_read', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Slidefair on Letters Rows Apart Then Read Down Columns',
+    layers: [vslidegap({ width: 'shared' }), route(COLS_READ)],
+    motive: 'Slidefair on letters two or three rows apart, then the grid read down its columns.',
+    hint: 'Slidefair on pairs of letters two or three grid rows apart, then the grid (filled in rows) is read off down its columns.' });
+  v2({ id: 'k4l_hslide_cols_read', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Slidefair on Neighbouring Letters Then Read Down Columns',
+    layers: [hslide(), route(COLS_READ)],
+    motive: 'The classical Slidefair, then the grid read down its columns.',
+    hint: 'Slidefair on neighbouring letters (one keyword letter per pair), then the grid (filled in rows) is read off down its columns.' });
+  v2({ id: 'k4l_chain_vslide', parent: 'k4l_vslide_columns', family: 'vertical digraphs', label: 'K4-like: Chained Letters Then Slidefair on Vertical Pairs',
+    layers: [autokey({ feedback: 'ct', lag: 1 }), vslide({ width: 'shared' })],
+    motive: 'Two of the six schemes\' first steps in a row: the chain, then Slidefair on vertical pairs of the grid.',
+    hint: 'Chained letters (each keyed by the ciphertext letter before it), then Slidefair on vertical pairs of the grid.' });
+  v2({ id: 'k4l_pt_fib_autokey_columns', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Two-Row Plaintext Grid Autokey Then Written Down Columns',
+    layers: [autokey2({ feedback: 'pt' }), route(COLS_WRITE)],
+    motive: 'The two-row plaintext autokey, then the column rewrite.',
+    hint: 'Each letter is keyed by the sum of the plaintext letters one and two grid rows up, then the result is written down the columns of the grid and read off in rows.' });
+  v2({ id: 'k4l_pt_fib_autokey_cols_read', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Two-Row Plaintext Grid Autokey Then Read Down Columns',
+    layers: [autokey2({ feedback: 'pt' }), route(COLS_READ)],
+    motive: 'The two-row plaintext autokey, then the grid read down its columns.',
+    hint: 'Each letter is keyed by the sum of the plaintext letters one and two grid rows up, then the grid (filled in rows) is read off down its columns.' });
+  v2({ id: 'k4l_pt_autokey_2d_cols_read', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Two-Way Plaintext Grid Autokey Then Read Down Columns',
+    layers: [autokey({ feedback: 'pt', left: true }), route(COLS_READ)],
+    motive: 'The two-way plaintext grid autokey, then the grid read down its columns.',
+    hint: 'Each letter is keyed by the plaintext letter one grid row up, except one column keyed by the plaintext letter to its left; then the grid is read off down its columns.' });
+  v2({ id: 'k4l_pt_autokey_2d_columns', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Two-Way Plaintext Grid Autokey Then Written Down Columns',
+    layers: [autokey({ feedback: 'pt', left: true }), route(COLS_WRITE)],
+    motive: 'The two-way plaintext grid autokey, then the column rewrite.',
+    hint: 'Each letter is keyed by the plaintext letter one grid row up, except one column keyed by the plaintext letter to its left; then the result is written down the columns and read off in rows.' });
+  v2({ id: 'k4l_ct_fib_autokey_vig', parent: 'k4l_pt_autokey_vig', family: 'grid feedback', label: 'K4-like: Two-Row Grid Autokey Then Repeating Key',
+    layers: [autokey2({ feedback: 'ct' }), periodic(W)],
+    motive: 'Each letter keyed by the sum of the two ciphertext letters above it, then a repeating key.',
+    hint: 'Each letter is keyed by the sum of the ciphertext letters one and two grid rows up (the first rows by the primer), then a repeating key as long as the grid is wide.' });
+  v2({ id: 'k4l_chain_row_step_columns', parent: 'k4l_chain_row_step', family: 'grid feedback', label: 'K4-like: Chained Letters, Key Stepped Each Row, Written Down Columns',
+    layers: [autokey({ feedback: 'ct', lag: 1 }), tableau(ROWS), route(COLS_WRITE)],
+    motive: 'Chained Letters Then Key Stepped Each Row, with the result written down the columns of the grid and read in rows: the doubled letters inside each row become repeats one row apart.',
+    hint: 'Chained letters, then every grid row is shifted by a fixed step more than the row before, then the result is written down the columns of the grid and read off in rows.' });
+  v2({ id: 'k4l_chain_row_step_cols_read', parent: 'k4l_chain_row_step', family: 'grid feedback', label: 'K4-like: Chained Letters, Key Stepped Each Row, Read Down Columns',
+    layers: [autokey({ feedback: 'ct', lag: 1 }), tableau(ROWS), route(COLS_READ)],
+    motive: 'Chained Letters Then Key Stepped Each Row, with the grid then read down its columns.',
+    hint: 'Chained letters, then every grid row is shifted by a fixed step more than the row before, then the grid is read off down its columns.' });
+
   const byId = {};
   SCHEMES.forEach((s) => { byId[s.id] = s; });
 
@@ -980,6 +1344,25 @@
     'k4l_q3_route',
     'k4l_chain_row_step',
     'k4l_mtf_vig',
+    'k4l_vslidegap_cols_read',
+    'k4l_chain_colwrite_vig',
+    'k4l_chain_row_step_columns',
+    'k4l_vslide_colwrite',
+    'k4l_mtb_row_step_columns',
+    'k4l_vslidegap_columns',
+    'k4l_mtf_vig_cols_read',
+    'k4l_pt_fib_autokey_vig',
+    'k4l_hslide_columns',
+    'k4l_pt_autokey_2d_vig',
+    'k4l_pt_autokey_cols_read',
+    'k4l_colmtf_vig_cols_read',
+    'k4l_chain_route_row_step',
+    'k4l_pt_autokey_2d_cols_read',
+    'k4l_pt_autokey_columns',
+    'k4l_hslide_cols_read',
+    'k4l_vslide_cols_read',
+    'k4l_pt_fib_autokey_cols_read',
+    'k4l_mtf_vig_columns',
   ];
   SCHEMES.forEach((s) => {
     if (ONLY && ONLY.indexOf(s.id) < 0) return;
@@ -989,6 +1372,6 @@
 
   L.k4like = {
     SCHEMES, byId, makeScheme, TEXTS, THEME_WORDS, THEME_WORDS_7, KA, T_ORIGIN, ROUTES, lamps,
-    layers: { interrupted, chainadd, periodic, running, autokey, tableau, clock, mono, columnar, route, skip, frac, vhill, vslide, interleave, existing },
+    layers: { interrupted, chainadd, periodic, running, autokey, autokey2, tableau, rowkey, clock, mono, columnar, colwrite, route, skip, frac, vhill, vslide, vslidegap, hslide, colmt, interleave, existing },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

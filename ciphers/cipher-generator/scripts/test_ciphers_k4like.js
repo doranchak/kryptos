@@ -18,8 +18,8 @@ let checks = 0, failures = 0;
 const ok = (c, msg) => { checks++; if (!c) { failures++; if (failures < 40) console.log('FAIL: ' + msg); } };
 const randText = (n) => { let s = ''; for (let i = 0; i < n; i++) s += L.ALPHABET[L.randInt(0, 25)]; return s; };
 const registered = K.SCHEMES.filter((s) => L.CIPHERS[s.id] === s);
-ok(registered.length === 22, 'registered K4-like schemes: ' + registered.length);
-for (const id of ["k4l_vig_columns_read","k4l_vig_columnar","k4l_grid_autokey_2d","k4l_chain_route","k4l_vig_columns_write","k4l_route_ct_autokey","k4l_columns_vhill","k4l_ct_autokey","k4l_columns_row_step","k4l_columns_pt_autokey","k4l_chain_route_vig","k4l_vslide_columns","k4l_ct_autokey_vig","k4l_grid_autokey_2d_vig","k4l_frac_ct_autokey","k4l_chain","k4l_pt_autokey_vig","k4l_mtb_row_step","k4l_interrupted_key","k4l_q3_route","k4l_chain_row_step","k4l_mtf_vig"]) ok(!!L.CIPHERS[id] && /^K4-like: /.test(L.CIPHERS[id].label), id + ' is registered and labelled');
+ok(registered.length === 41, 'registered K4-like schemes: ' + registered.length);
+for (const id of ["k4l_vig_columns_read","k4l_vig_columnar","k4l_grid_autokey_2d","k4l_chain_route","k4l_vig_columns_write","k4l_route_ct_autokey","k4l_columns_vhill","k4l_ct_autokey","k4l_columns_row_step","k4l_columns_pt_autokey","k4l_chain_route_vig","k4l_vslide_columns","k4l_ct_autokey_vig","k4l_grid_autokey_2d_vig","k4l_frac_ct_autokey","k4l_chain","k4l_pt_autokey_vig","k4l_mtb_row_step","k4l_interrupted_key","k4l_q3_route","k4l_chain_row_step","k4l_mtf_vig","k4l_vslidegap_cols_read","k4l_chain_colwrite_vig","k4l_chain_row_step_columns","k4l_vslide_colwrite","k4l_mtb_row_step_columns","k4l_vslidegap_columns","k4l_mtf_vig_cols_read","k4l_pt_fib_autokey_vig","k4l_hslide_columns","k4l_pt_autokey_2d_vig","k4l_pt_autokey_cols_read","k4l_colmtf_vig_cols_read","k4l_chain_route_row_step","k4l_pt_autokey_2d_cols_read","k4l_pt_autokey_columns","k4l_hslide_cols_read","k4l_vslide_cols_read","k4l_pt_fib_autokey_cols_read","k4l_mtf_vig_columns"]) ok(!!L.CIPHERS[id] && /^K4-like: /.test(L.CIPHERS[id].label), id + ' is registered and labelled');
 
 // every scheme of the library (registered or not) must round-trip
 const LENS = [1, 2, 3, 5, 7, 8, 13, 14, 15, 21, 22, 49, 60, 96, 97, 98, 131, 200, 408];
@@ -59,6 +59,14 @@ for (const s of K.SCHEMES) {
   const s = K.byId.k4l_interrupted_key, key = s.keyFromValues({ s1_keyword: 'ABCD', s1_letter: 'E', s1_on: 'pt', s1_alph: '', s1_mode: 'vig' });
   // key letters A B C D A ..., restarting after each plaintext E: T+A H+B E+C | S+A E+B | A+A
   ok(s.encrypt('THESEA', key) === 'TIGSFA', 'interrupted key vector');
+}
+{ // the layers of the model-16 variations, by hand
+  const hs = K.layers.hslide();
+  ok(hs.enc('ABCD', { keyword: 'B', alph: '' }) === 'BCDE' && hs.enc('AZ', { keyword: 'B', alph: '' }) === 'YB', 'Slidefair on neighbouring letters vector');
+  ok(K.layers.vslidegap().enc('ABCD', { width: 1, gap: 2, keyword: 'B', alph: '' }) === 'BCBC', 'Slidefair on letters two rows apart vector');
+  ok(K.layers.colmt({ end: 'front' }).enc('BBBA', { width: 2, keyword: 'A' }) === 'BBAB', 'move-to-front with one alphabet per column vector');
+  ok(K.layers.autokey2({ feedback: 'pt' }).enc('CDEFGH', { primer: 'AB', alph: '', mode: 'vig' }) === 'CEGJMP', 'two-row plaintext autokey vector');
+  ok(K.layers.colwrite().enc('ABCDE', { keyword: 'BA' }) === 'CADBE', 'written down keyword-ordered columns vector');
 }
 // the bulk generator, as the page runs it
 G.generateBulkAsync({

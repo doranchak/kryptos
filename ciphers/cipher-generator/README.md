@@ -410,6 +410,9 @@ you rebuild.
   `encrypt()` while recording every step, for the visualizer.
 - `js/visualizer_variants.js` — the visualizer views for those 44 types,
   drawn from their `trace()` output.
+- `js/ciphers_k4like.js` — the 41 K4-like layered schemes (see below).
+- `js/ciphers_offset.js` — the 14 position-offset polyalphabetic ciphers (see
+  below). Neither family has a visualizer view.
 - `scripts/test_ciphers.js` — a Node-based self-test: round-trips every
   cipher, and checks exact-match reference vectors for the Quagmire ciphers
   (against the ACA "Cryptogram" reference examples and the real Kryptos
@@ -601,7 +604,7 @@ decryption, labels and key information.
 
 ## K4-like layered schemes
 
-22 further cipher types, in `js/ciphers_k4like.js`, all labelled **K4-like: ...** in the cipher list. Each is a pipeline of one to three
+41 further cipher types, in `js/ciphers_k4like.js`, all labelled **K4-like: ...** in the cipher list. Each is a pipeline of one to three
 same-length, letters-to-letters steps (a repeating key, a grid autokey, a progressive key, a grid route, a 2x2 Hill step on vertical pairs ...).
 They were kept because their test ciphers show the ciphertext features of Kryptos K4 (doubled letters aligned in rows of 7, repeats at lag 7,
 repeated vertical bigrams at width 21, flat letter counts) clearly more often than random text does.
@@ -624,6 +627,15 @@ repeated vertical bigrams at width 21, flat letter counts) clearly more often th
   - `k4l_chain` - Chained Letters: Each letter is keyed by the ciphertext letter before it; the primer is a single letter.
   - `k4l_pt_autokey_vig` - Plaintext Grid Autokey Then Repeating Key: Each letter is keyed by the plaintext letter one grid row up, then a repeating key as long as the grid is wide is applied.
   - `k4l_chain_row_step` - Chained Letters Then Key Stepped Each Row: Chained letters (each keyed by the ciphertext letter before it), then a repeating key as long as the grid is wide that advances by a fixed step after every row.
+  - `k4l_chain_colwrite_vig` - Chained Letters Down Keyed Columns Then Repeating Key: Chained letters, written down the columns of a grid taken in keyword order and read off in rows, then a repeating key as long as the grid is wide.
+  - `k4l_chain_row_step_columns` - Chained Letters, Key Stepped Each Row, Written Down Columns: Chained letters, then every grid row is shifted by a fixed step more than the row before, then the result is written down the columns of the grid and read off in rows.
+  - `k4l_pt_fib_autokey_vig` - Two-Row Plaintext Grid Autokey Then Repeating Key: Each letter is keyed by the sum of the plaintext letters one and two grid rows up (the first rows by the primer), then a repeating key as long as the grid is wide.
+  - `k4l_pt_autokey_2d_vig` - Two-Way Plaintext Grid Autokey Then Repeating Key: Each letter is keyed by the plaintext letter one grid row up, except one chosen column keyed by the plaintext letter to its left; then a repeating key as long as the grid is wide.
+  - `k4l_pt_autokey_cols_read` - Plaintext Grid Autokey Then Read Down Columns: Each letter is keyed by the plaintext letter one grid row up, then the grid (filled in rows) is read off down its columns.
+  - `k4l_chain_route_row_step` - Chained Letters Down Columns Then Key Stepped Each Row: Chained letters written down the columns of a grid and read in rows, then every row is shifted by a fixed step more than the row before.
+  - `k4l_pt_autokey_2d_cols_read` - Two-Way Plaintext Grid Autokey Then Read Down Columns: Each letter is keyed by the plaintext letter one grid row up, except one column keyed by the plaintext letter to its left; then the grid is read off down its columns.
+  - `k4l_pt_autokey_columns` - Plaintext Grid Autokey Then Written Down Columns: Each letter is keyed by the plaintext letter one grid row up, then the result is written down the columns of the grid and read off in rows.
+  - `k4l_pt_fib_autokey_cols_read` - Two-Row Plaintext Grid Autokey Then Read Down Columns: Each letter is keyed by the sum of the plaintext letters one and two grid rows up, then the grid (filled in rows) is read off down its columns.
 - **route + substitution**
   - `k4l_route_ct_autokey` - Grid Route Then Grid Autokey: A grid route transposition, then grid autokey.
   - `k4l_q3_route` - Quagmire III Then Grid Route: A keyed-alphabet repeating key, then a grid route transposition.
@@ -632,8 +644,19 @@ repeated vertical bigrams at width 21, flat letter counts) clearly more often th
 - **stateful + mask**
   - `k4l_mtb_row_step` - Move-to-Back Then Key Stepped Each Row: Move-to-Back substitution, then a repeating key as long as the grid is wide that advances by a fixed step after every row.
   - `k4l_mtf_vig` - Move-to-Front Then Repeating Key: Move-to-Front substitution, then a repeating key as long as the grid is wide.
+  - `k4l_mtb_row_step_columns` - Move-to-Back, Key Stepped Each Row, Written Down Columns: Move-to-Back substitution, then every grid row is shifted by a fixed step more than the row before, then the result is written down the columns and read off in rows.
+  - `k4l_mtf_vig_cols_read` - Move-to-Front, Repeating Key, Read Down Columns: Move-to-Front substitution, then a repeating key as long as the grid is wide, then the grid (filled in rows) is read off down its columns.
+  - `k4l_colmtf_vig_cols_read` - Column Move-to-Front, Repeating Key, Read Down Columns: Each grid column keeps its own move-to-front alphabet; then a repeating key as long as the grid is wide; then the grid is read off down its columns.
+  - `k4l_mtf_vig_columns` - Move-to-Front, Repeating Key, Written Down Columns: Move-to-Front substitution, then a repeating key as long as the grid is wide, then the result is written down the columns of the grid and read off in rows.
 - **self-masking key**
   - `k4l_interrupted_key` - Interrupted Repeating Key: A repeating key that restarts from its first letter after every occurrence of a chosen letter in the plaintext or in the ciphertext.
+- **vertical digraphs**
+  - `k4l_vslidegap_cols_read` - Slidefair on Letters Rows Apart Then Read Down Columns: Slidefair on pairs of letters two or three grid rows apart, then the grid (filled in rows) is read off down its columns.
+  - `k4l_vslide_colwrite` - Slidefair on Vertical Pairs Then Down Keyed Columns: Slidefair on vertical pairs of the grid, then the result is written down the columns of the grid in keyword order and read off in rows.
+  - `k4l_vslidegap_columns` - Slidefair on Letters Rows Apart Then Written Down Columns: Slidefair on pairs of letters two or three grid rows apart (one key letter per column), then the result is written down the columns of the grid and read off in rows.
+  - `k4l_hslide_columns` - Slidefair on Neighbouring Letters Then Written Down Columns: Slidefair on neighbouring letters (letters 1-2, 3-4, ... with one keyword letter per pair), then the result is written down the columns of a grid and read off in rows.
+  - `k4l_hslide_cols_read` - Slidefair on Neighbouring Letters Then Read Down Columns: Slidefair on neighbouring letters (one keyword letter per pair), then the grid (filled in rows) is read off down its columns.
+  - `k4l_vslide_cols_read` - Slidefair on Vertical Pairs Then Read Down Columns: Slidefair on vertical pairs of the grid, then the grid (filled in rows) is read off down its columns.
 
 Notes:
 
@@ -645,3 +668,47 @@ Notes:
 - The library defines more schemes than it registers; the rest are reachable as `CipherLib.k4like.byId[id]`, and setting `ONLY = null` at the
   end of the file registers all of them.
 - Tests: `node scripts/test_ciphers_k4like.js`.
+## Position-offset polyalphabetic ciphers
+
+14 further cipher types, in `js/ciphers_offset.js`, all labelled **Position Offset: ...**. Each is a periodic polyalphabetic
+cipher whose every letter is also shifted by an amount that depends only on its position:
+
+    O(n) = sum of c * (n mod m) over the offset's terms,   n = i + origin   (i = 0, 1, 2, ...)
+
+The offset is written as a string of terms: `+5-12` is O(n) = (n mod 5) − (n mod 12), and `+2*7` is 2·(n mod 7). The form also
+accepts `i mod 5 - i mod 12`. **Origin** is the n of the first letter (1: the first letter is n = 1).
+
+Where the offset is added (all on the straight A–Z alphabet, except the key shift):
+
+| Placement | Meaning |
+|---|---|
+| ciphertext letter | C = base(P) + O(n) |
+| plaintext letter | C = base(P + O(n)) |
+| key shift | the cipher alphabet slides by the indicator's shift plus O(n): C = A_C[A_P⁻¹[P] + s + O(n)] (Porta: the key letter moves by O(n)) |
+
+Placements that act on a straight alphabet give the same cipher (Vigenère: all three; Quagmire I: ciphertext letter = key
+shift; Quagmire II: plaintext letter = key shift; Beaufort and Autokey: the offset only moves the key), so each distinct cipher
+is registered once:
+
+| id | Base cipher | Offset on |
+|---|---|---|
+| `poff_vigenere` | Vigenère | (any: all the same) |
+| `poff_beaufort` | Beaufort (C = K − P + O) | (any) |
+| `poff_porta` | Porta | key letter |
+| `poff_autokey` | Autokey | (any) |
+| `poff_quagmire1`, `poff_quagmire1_pt` | Quagmire I | ciphertext letter (= key shift); plaintext letter |
+| `poff_quagmire2`, `poff_quagmire2_key` | Quagmire II | ciphertext letter; key shift (= plaintext letter) |
+| `poff_quagmire3`, `poff_quagmire3_pt`, `poff_quagmire3_key` | Quagmire III | ciphertext letter; plaintext letter; key shift |
+| `poff_quagmire4`, `poff_quagmire4_pt`, `poff_quagmire4_key` | Quagmire IV | ciphertext letter; plaintext letter; key shift |
+
+Quagmire I–IV follow `js/ciphers.js` (the ACA convention: Quagmire I has the keyed alphabet on the plaintext side). A
+cipher keyed on the ciphertext side is therefore Quagmire II here, which is also Quagmire I used in the decrypt direction:
+the reference vector in `scripts/test_ciphers_offset.js` is Quagmire II, keyword `GIRASOL`, indicator `XGOWH`, offset `+5-12`,
+origin 1, on the ciphertext letter, and its plaintext is the Quagmire I encryption of the ciphertext with the offset removed.
+
+Random keys: the base cipher's own (dictionary words), and an offset of 1–3 terms with distinct moduli 2–20, signs ±1, origin
+0 or 1. At least one modulus does not divide the key period: on a straight alphabet such a term would only change the
+keyword. `randomKey({ theme: true })` takes the keywords, indicators and alphabets from the Kryptos sculpture.
+
+Tests: `node scripts/test_ciphers_offset.js` (round trips, form values, the reference vector, hand-worked vectors, the
+placement identities above, every type with no offset terms equal to its base cipher, and a Bulk Generate run).
