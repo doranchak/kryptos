@@ -81,6 +81,15 @@
     cipherSelect.appendChild(opt);
   });
   cipherSelect.value = currentCipherId;
+  // Type-to-filter combobox in front of the (now hidden) select; it sets
+  // cipherSelect.value and fires its 'change', so the listeners below and in
+  // visualizer.js work as before.
+  if (window.makeSearchableSelect) {
+    window.makeSearchableSelect(cipherSelect, {
+      placeholder: `Search ${CIPHER_ORDER.length} cipher types…`,
+      noun: 'cipher types',
+    });
+  }
   cipherSelect.addEventListener('change', () => {
     currentCipherId = cipherSelect.value;
     renderKeyFields();
@@ -191,6 +200,10 @@
       let normalized;
       if (currentCipherId === 'homophonic_substitution' && currentDirection === 'decrypt') {
         normalized = raw.replace(/[^0-9]/g, '');
+      } else if (currentDirection === 'decrypt' && def.normalizeCiphertext) {
+        normalized = def.normalizeCiphertext(raw); // digits, symbols, Morse ... (js/ciphers_collection.js)
+      } else if (currentDirection === 'encrypt' && def.normalizePlaintext) {
+        normalized = def.normalizePlaintext(raw); // e.g. letters plus word breaks
       } else if (def.normalizeText) {
         normalized = def.normalizeText(raw); // wider alphabet than A-Z (LC4)
       } else {

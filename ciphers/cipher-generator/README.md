@@ -12,6 +12,12 @@ is embedded directly into the page via `js/data/*.js`.
 
 ## Features
 
+267 cipher types in all: the 95 described in this section, the 41
+**K4-like** layered schemes and 14 **Position Offset** ciphers (sections
+below), and 117 **collection types** (codes, encodings, hand ciphers,
+machines and multi-stage pipelines taken from the misc-crypto-mysteries
+collection; see "Collection types" at the end).
+
 - **95 cipher types**: the 51 below, plus 44 **Solitaire / Chaocipher
   variants and relatives** (listed after them). The 51: simple substitution, homophonic substitution,
   **Chaocipher** (plus four Chaocipher-like variants: **Single Wheel**,
@@ -413,6 +419,12 @@ you rebuild.
 - `js/ciphers_k4like.js` — the 41 K4-like layered schemes (see below).
 - `js/ciphers_offset.js` — the 14 position-offset polyalphabetic ciphers (see
   below). Neither family has a visualizer view.
+- `js/ciphers_collection.js` — the stage framework and the 100 collection
+  types that are hand ciphers, codes, encodings and pipelines;
+  `js/ciphers_collection_machines.js` — the 9 machine and byte-level ones
+  (Enigma M4, SIGABA, M-209, RC4, XOR, AES, RSA, MD5, Brainfuck). See "Collection
+  types". The visualizer shows their key (and stages) but no per-letter view.
+- `scripts/test_ciphers_collection.js` — tests for the collection types.
 - `scripts/test_ciphers.js` — a Node-based self-test: round-trips every
   cipher, and checks exact-match reference vectors for the Quagmire ciphers
   (against the ACA "Cryptogram" reference examples and the real Kryptos
@@ -712,3 +724,70 @@ keyword. `randomKey({ theme: true })` takes the keywords, indicators and alphabe
 
 Tests: `node scripts/test_ciphers_offset.js` (round trips, form values, the reference vector, hand-worked vectors, the
 placement identities above, every type with no offset terms equal to its base cipher, and a Bulk Generate run).
+
+## Collection types
+
+117 further cipher types, in `js/ciphers_collection.js` and `js/ciphers_collection_machines.js`, ids `coll_*`. They are the cipher
+and code types found in the misc-crypto-mysteries collection (solved entries, and the types its unsolved attempts tested) that
+this generator did not have. The survey that produced the list, with links to every collection entry of each type, is
+`collection-cipher-types/index.html` in that repository.
+
+**Stages.** Each mechanism is written once as a *stage* (form fields, random key, key parser, key-info text, `enc`, `dec`), then
+registered on its own or chained into a composite. A stage declares what it accepts and emits: `letters` (A-Z), `words` (A-Z
+with word breaks), `text` (any string), or `any` (a pure transposition: same kind out as in). In a composite, a letters-only,
+length-preserving stage that follows a `words` or `text` stage is applied to the letters in place, leaving spaces, digits and
+symbols where they are, which is how the collection's layered puzzles apply Caesar or Quagmire to text that already has word
+breaks. Existing generator ciphers can be stages too (`fromCipher('vigenere')`). Composite form fields are named
+`s1_shift`, `s2_keyword`, ... and labelled "Step 1 (Caesar): ...".
+
+**Descriptor extras** used by the page and generator: `wordAware` (the generator passes the plaintext with its word breaks),
+`normalizePlaintext` / `normalizeCiphertext` (manual mode and visualizer use these instead of A-Z-only cleaning, so digits,
+Morse, glyphs and Base64 survive), `lengthModel` (first guess of ciphertext characters per plaintext letter), `collectionTypes`
+(the survey's type slugs), `rtNorm` (what decryption returns for a plaintext: I/J merged, padding, word breaks the code cannot
+keep), and `stages` for composites.
+
+**Generator changes** made for these types: word-aware ciphers get the plaintext with spaces; `pickForCiphertextLength` now
+corrects its plaintext-length guess by the measured characters per letter (binary sent in Morse is about 51 per letter, so a
+correction in ciphertext characters overshot); and plaintext picks under 10 letters pass the English-likeness filter on a bar
+of 0.8·log2(n) bits (before, no pick under ~10 letters could pass, and those short picks are what high-expansion types need
+for a 60-400 character ciphertext). Lengths of 10 letters and up are filtered exactly as before.
+
+| Group | Types |
+|---|---|
+| Substitution | Caesar Shift, Atbash, Affine, Keyword Substitution, ROT47, Homophonic (cyclic homophones, Z408 style), Spanish Strip Cipher (sliding-strip homophonic), Two-Line Pair Cipher (vowel/consonant rings), Nomenclator, Syllable Substitution, Vowel Cipher, Code-Point Shift |
+| Symbols, transcribed | Pigpen (cell-shape characters), Symbol Alphabet (glyph tokens: random symbols, look-alike characters, or a pasted A=tok table), Symbol Alphabet with Two Variants per Letter (two glyphs per letter used in turn or at random, i.e. homophonic with two homophones each; from the r/codes 1yvt8kq videogame constellation code), Symbol Alphabet with Decorated Homophones (frequency-scaled glyph counts, E 6 down to 1 for rare letters, each a letter-like base shape with a dot, circumflex, underline or diaeresis; from the r/Decoders 1yt4yln Christmas-present safe riddle), Upside-Down Letters, Script Transliteration (Greek, Cyrillic, runes), Wingdings Font, Fancy-Text Unicode Font (Yi syllables, math bold / script / fraktur / double-struck, circled, fullwidth, small capitals; optional zalgo marks), Braille, Flag Semaphore (arrows), Seven-Segment Display Code (calculator-display letters as dCode segment bitmasks a=1 ... g=64, hex or segment letters; common display letters, the Ukaliq conscript's a-z, or 26 seed-picked random patterns; from the r/codes 1g2j6zc Seattle sticker) |
+| Letters to numbers | A1Z26 (five layouts incl. 0 = word break, keyed alphabet, any first number), Polybius Square (5x5 / 6x6), Tap Code, Nihilist, Straddling Checkerboard, Phone Keypad (multi-tap; key + position), Pocket-Bell Pager Code (Japanese pager, A=16 ... Z=66), Keyboard Shift, Keyboard Coordinates, JIS Kana Keyboard (A=ち ... Z=つ), Base-N Letter Code (ternary, DNA, keyword digits ...), Words as Base-27 Numbers, Letter x Position |
+| Codes | Book Cipher (Beale style, key text from the corpora), Greek-Lettered Book Cipher (Homeric citation: book letter Α-Ω + word number, tokens joined by / and \|), One-Part Code (alphabetical 5-figure code book) |
+| Encodings | Morse, Bacon (24/26), ASCII Binary / Octal / Decimal / Hex, Code Points in Base N (unpadded Unicode code points in base 2/8/10/16), Roman Numeral Character Codes, Base64 (custom alphabets), Base32, Baudot (ITA2), Permuted Additive (bytes, hex) |
+| Polyalphabetic and progressive | Alberti Disk, Gronsfeld, Keyed Gronsfeld (cipher wheel), Variant Beaufort, Progressive Caesar (Trithemius), Fibonacci Shift, Word-Length Caesar, One-Time Pad, Delta (difference), Iterated Neighbour Sum, Keyed S-box Autokey (printable ASCII) |
+| Polygraphic and fractionating | Two-Square, Four-Square, Homophonic Playfair (6x6 / 7x7 / 8x8 square holding the 26 letters plus glyph cells that are extra homophones of common letters, so one plaintext bigram has several ciphertext bigrams; from r/codes 1oj9v8i, u/5th_street's "New type of encryption"), Fractionated Morse |
+| Transposition | Route (7 routes), Diagonal (Z340 knight-move), Turning Grille, Raster Grille (RS44 style), AMSCO, Cadenus, Reversed Text, Reversed Words, Faro Shuffle, Adjacent Pair Swap, Josephus, Per-Word Columnar |
+| Concealment | Null Cipher (every n-th letter), Null Cipher (cover words / acrostic), Dummy (Null) Groups (filler groups at agreed group numbers), A1Z26 Length-Key Grid (a 1/2-digit length row cuts a run-together A1Z26 row hidden among decoy digit rows, π and e included: r/codes 8y1ffl), Bacon in Letter Case |
+| Machines and modern | Enigma M4, SIGABA (CSP-889 / CSP-2900), Hagelin M-209, RC4, Repeating-Key XOR, AES-256-CBC (OpenSSL / CryptoJS passphrase format), Textbook RSA, MD5 per Word, Brainfuck Program |
+| Z340 style | Cyclic homophonic + knight-move transposition of the 2-digit symbols |
+| Composites (23) | Caesar → Base64; Base64 → Caesar; Caesar → ASCII Hex; Caesar → Binary → Morse; Binary → Morse; Base64 → Scytale; Nihilist → Morse; Caesar → A1Z26 → ROT18 → Base64; Base64 → Rail Fence; Reversed → ROT47 → Hex; Base64 → Reversed → Hex; Caesar → Vigenère; Vigenère → Hex; Straddling Checkerboard → digit One-Time Pad; Quagmire II → Reversed Words → Per-Word Columnar → Bacon in Letter Case; Reversed Words → Per-Word Columnar; Morse → Route; Caesar → Null Cipher; A1Z26 → Reversed; Reversed Words → A1Z26; ASCII Binary → Run Lengths; Keyword Substitution → Columnar Transposition → Dummy Groups (the "mixture of substitution and transposition" of the film *Sebastian*, 1968); Morse → Roman Numeral Codes → Keyboard Shift → Upside-Down Text (whole text turned 180°, spaces kept, turned K as ⋊ or ꓘ: the outer layers of r/Decoders 1yu0ac3) |
+
+Very visual systems (pigpen, home-made glyph alphabets, semaphore, upside-down text) are generated as *transcriptions*: one
+Unicode token per symbol, separated by spaces, the way the collection transcribes them, not as images.
+
+**Fidelity** (all in `scripts/test_ciphers_collection.js`): MD5 against RFC 1321 vectors; AES against FIPS-197 (AES-128 and
+AES-256) and against `openssl enc -aes-256-cbc -md md5` output (decrypting it, and reproducing it byte for byte with the same
+salt); RC4 against the "Key"/"Plaintext" and "Wiki"/"pedia" vectors; repeating-key XOR against the "ICE" vector; Enigma M4
+with Beta (or Gamma) at A, ring 1, and the thin B (or C) reflector equal to `js/ciphers.js`'s Enigma I with reflector B (or C),
+over 40 random settings; SIGABA decrypting and re-encrypting the MysteryTwister C3 CSP-889 challenge with its recovered key
+(the simulator is a port of the one in misc-crypto-mysteries `sigaba-csp-889-part-3/work/sigaba.js`); M-209 against the
+three key lists in the tests of Brian Neal's `m209` Python package (github.com/gremmie/m209: the AA, YL and FM lists, 26 A's
+from AAAAAA), which it follows (wheels, guide offsets 15-10, C = k - 1 - P, space = Z); hand-worked vectors
+for Caesar, Atbash, ROT47, Affine (5, 8), the fancy-text Yi font (WHARKS = ꅐꁝꋬꋪꀘꇙ, nautc "Fancy style 28"), A1Z26, Polybius, Morse, Base64, Base32, hex, binary, tap code, the vowel cipher,
+Bacon 24/26, multi-tap, Braille, RSA (n = 3233, e = 17), a Brainfuck interpreter run, the two-line pair cipher's worked
+examples (from misc-crypto-mysteries `inherited-grandfather-cipher`), the Spanish strip cipher's table and strip layout, and the r/codes 8y1ffl length-key grid exactly as posted (row 3 cuts row 9 into CONGRATS). Every type is also round-tripped
+with random keys at several lengths, through its form values and its ciphertext normaliser, and run through Bulk Generate
+(60-408 characters).
+
+Not added (they are in the survey, with the reason): image and audio steganography, file formats, QR codes and barcodes,
+visual cryptography, paper folding, invented scripts and phonetic alphabets, shorthand, foreign-language text, gibberish
+and decorative "ciphers", secret sharing, lossy letter dropping, one puzzle's own pointer or grid-walk rules, and
+unsolved systems whose algorithm is unknown. Malbolge
+is represented by Brainfuck, and DES/Blowfish/XXTEA by AES and RC4.
+
+Tests: `node scripts/test_ciphers_collection.js`.

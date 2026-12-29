@@ -50,6 +50,10 @@
     // English unigram entropy is ~4.15 bits; reject sequences that are far
     // flatter/more repetitive than that. Short sequences get a slightly
     // lower bar since sample-to-sample variance is higher.
+    // Under 10 letters even all-different letters cannot reach 3.2 bits, so
+    // very short picks (needed by high-expansion encodings such as binary
+    // sent in Morse) get a bar scaled to log2(n) and no dominance test.
+    if (n < 10) return entropy >= 0.8 * Math.log2(n);
     const threshold = n < 40 ? 3.2 : 3.55;
     if (entropy < threshold) return false;
     // no single letter should dominate the sequence
@@ -123,7 +127,11 @@
   const DEFAULT_LENGTH_MODEL = { ratio: 1, offset: 0 };
 
   function estimatePlaintextLength(cipherId, targetCiphertextLength) {
-    const { ratio, offset } = LENGTH_MODEL[cipherId] || DEFAULT_LENGTH_MODEL;
+    // A cipher registered outside ciphers.js can carry its own `lengthModel`
+    // (js/ciphers_collection.js does: Morse, Polybius, Base64 ...). It is
+    // only a first guess - pickForCiphertextLength measures the real output.
+    const def = global.CipherLib && global.CipherLib.CIPHERS[cipherId];
+    const { ratio, offset } = LENGTH_MODEL[cipherId] || (def && def.lengthModel) || DEFAULT_LENGTH_MODEL;
     return Math.max(1, Math.round((targetCiphertextLength - offset) / ratio));
   }
 
@@ -174,7 +182,9 @@
       try {
         const rk = def.randomKey({ ptLength: ptNoSpaces.length, precedingText: seq.precedingText });
         key = rk.key; values = rk.values;
-        ciphertext = def.encrypt(ptNoSpaces, key);
+        // Word-aware ciphers (per-word reversal, nomenclators, book ciphers
+        // ...) need the word breaks, so they get the plaintext with spaces.
+        ciphertext = def.encrypt(def.wordAware ? seq.words.join(' ') : ptNoSpaces, key);
       } catch (e) {
         guessLen--;
         continue;
@@ -183,14 +193,18 @@
       const candidate = { seq, ptNoSpaces, key, values, ciphertext };
       const len = ciphertext.length;
       if (len >= min && len <= max) return candidate;
+      // Measured ciphertext characters per plaintext letter (1 for most
+      // ciphers; 8+ for binary, 4-5 for Morse ...), so the correction below
+      // moves the plaintext guess by the right number of letters.
+      const perLetter = Math.max(0.25, len / Math.max(1, ptNoSpaces.length));
       if (len <= max) {
         // Under the range (or under the exact target) - keep as a
         // fallback, and push the guess up toward the range.
         if (!best || len > best.ciphertext.length) best = candidate;
-        guessLen += Math.max(1, min - len);
+        guessLen += Math.max(1, Math.round((min - len) / perLetter));
       } else {
         // Over the range (or over the exact target) - pull the guess back down.
-        guessLen -= Math.max(1, len - max);
+        guessLen -= Math.max(1, Math.round((len - max) / perLetter));
       }
     }
     return best;

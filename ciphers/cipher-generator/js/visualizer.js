@@ -1692,6 +1692,11 @@
     const registerHl = (id, element) => { (state.registry[id] = state.registry[id] || []).push(element); };
     const adapter = state.adapter;
     if (!adapter) {
+      if (state.def && state.def.collectionTypes) {
+        // Collection types: show the key and, for pipelines, the stages.
+        if (state.def.stages) vizKeyInfoPanel.appendChild(el('p', 'viz-note', 'Stages: ' + state.def.stages.map((s, i) => (i + 1) + '. ' + s).join('   ')));
+        vizKeyInfoPanel.appendChild(el('p', 'viz-note', 'Key: ' + state.def.keyInfo(state.key)));
+      }
       vizKeyInfoPanel.appendChild(el('p', 'viz-note', 'No key visualization is available yet for this cipher.'));
       vizFormulaTemplateEl.textContent = '';
       vizFormulaCurrentEl.textContent = FORMULA_PLACEHOLDER;
@@ -1719,12 +1724,12 @@
       // normalizer; everything else takes letters only.
       const normalize = def.normalizeText || onlyLetters;
       if (source === 'pt') {
-        pt = normalize(ptInput.value);
+        pt = (def.normalizePlaintext || normalize)(ptInput.value);
         if (!pt) throw new Error('Please enter some plaintext.');
         ct = def.encrypt(pt, key);
         ctInput.value = ct;
       } else {
-        const normalized = id === 'homophonic_substitution' ? ctInput.value.replace(/[^0-9]/g, '') : normalize(ctInput.value);
+        const normalized = id === 'homophonic_substitution' ? ctInput.value.replace(/[^0-9]/g, '') : (def.normalizeCiphertext || normalize)(ctInput.value);
         if (!normalized) throw new Error('Please enter some ciphertext.');
         ct = normalized;
         pt = def.decrypt(ct, key);
@@ -1796,7 +1801,11 @@
 
   function loadSample() {
     renderVizKeyFields();
-    const sample = SAMPLES[cipherSelect.value] || { values: {} };
+    const sdef = CIPHERS[cipherSelect.value];
+    // Types from js/ciphers_collection*.js have no hand-made sample: use a
+    // random key instead.
+    const sample = SAMPLES[cipherSelect.value]
+      || (sdef && sdef.collectionTypes ? { values: sdef.randomKey({ ptLength: 66 }).values } : { values: {} });
     writeVizFieldValues(sample.values);
     source = 'pt';
     // Most samples just supply a good key and run it against the same

@@ -82,6 +82,69 @@ select, input[type="text"], input[type="number"], textarea {
 textarea { font-family: "SFMono-Regular", Menlo, Consolas, monospace; resize: vertical; }
 select:focus, input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+/* ---- Searchable select (js/searchable_select.js) ---- */
+.combo { position: relative; }
+.combo-field { flex: 0 1 30rem; min-width: 16rem; }
+.combo-input { width: 100%; padding-right: 30px; text-overflow: ellipsis; }
+.combo::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--text-muted);
+  border-bottom: 2px solid var(--text-muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.combo.open::after { transform: translateY(-20%) rotate(-135deg); }
+.combo-popup {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 100%;
+  width: 36rem;
+  max-width: calc(100vw - 40px);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+.combo-popup[hidden] { display: none; }
+.combo-status {
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--table-stripe);
+}
+.combo-list {
+  position: relative; /* offsetParent for scrolling the active option into view */
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  max-height: min(360px, 60vh);
+  overflow-y: auto;
+}
+.combo-option, .combo-empty {
+  position: relative;
+  padding: 5px 12px 5px 28px;
+  font-size: 0.9rem;
+  color: var(--text);
+  cursor: pointer;
+}
+.combo-empty { cursor: default; color: var(--text-muted); font-style: italic; }
+.combo-option.is-current { font-weight: 600; }
+.combo-option.is-current::before { content: '✓'; position: absolute; left: 10px; color: var(--accent); }
+.combo-option.is-active { background: var(--accent); color: var(--accent-contrast); }
+.combo-option.is-active::before { color: inherit; }
+.combo-option mark { background: transparent; color: var(--accent); font-weight: 700; }
+.combo-option.is-active mark { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
 .mode-tabs { display: flex; gap: 4px; margin-left: auto; }
 .tab-btn {
   padding: 9px 16px;
